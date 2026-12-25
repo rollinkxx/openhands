@@ -104,6 +104,7 @@ class WebController(
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode != FILE_CHOOSER_REQUEST) return false
+        Log.i("OpenHandsWebDiag", "file chooser result code=$resultCode callback=${fileChooserCallback != null} data=${data != null}")
         val callback = fileChooserCallback ?: return true
         fileChooserCallback = null
         val uris = if (resultCode == Activity.RESULT_OK && data != null) {
@@ -116,7 +117,7 @@ class WebController(
         } else {
             null
         }
-        AppStatus.fileChooserUris = uris?.map { it.toString() }
+        AppStatus.fileChooserUris = uris?.map { it.toString() }.orEmpty()
         callback.onReceiveValue(uris)
         return true
     }

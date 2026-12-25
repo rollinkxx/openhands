@@ -11,6 +11,7 @@ import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
+import java.io.ByteArrayOutputStream
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -71,14 +72,19 @@ class FileChooserPickerTest {
             awaitCondition("fixture page did not load") { AppStatus.web == WebStatus.Loaded }
             tapFileInput()
 
-            assertNotNull(
-                "the system picker never opened",
-                device.wait(Until.hasObject(By.pkg(DOCUMENTS_UI)), 15_000),
-            )
-            Log.i(TAG, "picker opened: ${device.currentPackageName}")
+            val picker = device.wait(Until.findObject(By.pkg(DOCUMENTS_UI)), 15_000)
+                ?: device.wait(Until.findObject(By.pkg(PHOTO_PICKER)), 15_000)
+            assertNotNull("no system picker opened", picker)
+            val pickerPackage = device.currentPackageName
+            Log.i(TAG, "picker opened: $pickerPackage")
+            SystemClock.sleep(1500)
 
-            selectImage("openhands-first")
-            selectImage("openhands-second")
+            if (pickerPackage == PHOTO_PICKER) {
+                selectFromPhotoPicker()
+            } else {
+                selectImage("openhands-first")
+                selectImage("openhands-second")
+            }
             confirmSelection()
 
             awaitCondition("the WebView callback did not receive two URIs") {
@@ -121,6 +127,38 @@ class FileChooserPickerTest {
         }
     }
 
+    /**
+     * Android 13+ answers `ACTION_GET_CONTENT` for images with the photo picker, which shows
+     * thumbnails without file names, so the first two tiles are the two images just pushed.
+     */
+    private fun selectFromPhotoPicker() {
+        val tiles = device.wait(Until.findObjects(By.clazz("android.widget.ImageView")), 10_000)
+            .filter { it.visibleBounds.width() > 100 && it.visibleBounds.height() > 100 }
+        Log.i(TAG, "photo picker tiles: ${tiles.size}")
+        if (tiles.size < 2) {
+            dumpHierarchy("photo-picker")
+            fail("the photo picker showed ${tiles.size} tiles, expected at least 2")
+        }
+        tiles.take(2).forEach {
+            val bounds = it.visibleBounds
+            device.click(bounds.centerX(), bounds.centerY())
+            Log.i(TAG, "tapped tile at ${bounds.centerX()},${bounds.centerY()}")
+            SystemClock.sleep(700)
+        }
+    }
+
+    private fun dumpHierarchy(tag: String) {
+        val dump = try {
+            ByteArrayOutputStream().use { out ->
+                device.dumpWindowHierarchy(out)
+                out.toString("UTF-8")
+            }
+        } catch (t: Throwable) {
+            "dump failed: $t"
+        }
+        Log.i(TAG, "hierarchy $tag: ${dump.replace("\n", " | ").take(4000)}")
+    }
+
     private fun selectImage(name: String) {
         val node = device.wait(Until.findObject(By.textContains(name)), 10_000)
         if (node == null) {
@@ -147,7 +185,8 @@ class FileChooserPickerTest {
     }
 
     private fun confirmSelection() {
-        if (!clickAny("Open", "Add", "Select", "Done", "Buka", "Tambahkan", "Pilih")) {
+        if (!clickAny("Add", "Done", "Open", "Select", "Tambahkan", "Selesai", "Buka", "Pilih")) {
+            dumpHierarchy("no-confirm-button")
             fail("no confirm button in the picker; screen: ${device.currentPackageName}")
         }
     }
@@ -176,5 +215,6 @@ class FileChooserPickerTest {
     private companion object {
         const val TAG = "OpenHandsWebDiag"
         const val DOCUMENTS_UI = "com.android.documentsui"
+        const val PHOTO_PICKER = "com.google.android.providers.media.module"
     }
 }
