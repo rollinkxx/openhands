@@ -11,9 +11,10 @@ PKG=dev.openhands.mobile
 NETWORK_CONDITION=${NETWORK_CONDITION:-normal}
 SUITE=${SUITE:-deterministic}
 TOKEN_STAGE=/data/local/tmp/openhands_test_token
-TOKEN_IN_APP=files/openhands_test_token
 # Absolute path: run-as may not start in the app data directory on newer platform builds.
-TOKEN_ABS=/data/user/0/$PKG/$TOKEN_IN_APP
+TOKEN_DIR=/data/user/0/$PKG/files
+TOKEN_ABS=$TOKEN_DIR/openhands_test_token
+HOST_TOKEN=""
 RESULTS_DIR=app/build/outputs/androidTest-results/connected
 
 log() { printf '==> %s\n' "$*"; }
@@ -53,18 +54,20 @@ apply_network_condition() {
 stage_token() {
     [ -n "${OPENHANDS_TEST_TOKEN:-}" ] || fail "OPENHANDS_TEST_TOKEN is required for SUITE=internet"
 
-    host_token=$(mktemp)
-    chmod 600 "$host_token"
-    printf '%s' "$OPENHANDS_TEST_TOKEN" >"$host_token"
+    HOST_TOKEN=$(mktemp)
+    chmod 600 "$HOST_TOKEN"
+    printf '%s' "$OPENHANDS_TEST_TOKEN" >"$HOST_TOKEN"
 
-    adb push "$host_token" "$TOKEN_STAGE" >/dev/null
+    adb push "$HOST_TOKEN" "$TOKEN_STAGE" >/dev/null
     adb shell chmod 600 "$TOKEN_STAGE"
     log "token staged at $TOKEN_STAGE mode 0600"
 
     # `adb shell` runs with cwd `/` as the shell uid and cannot write app-private paths, so the
     # app writes the file itself from stdin. The token never appears in argv.
     log "run-as cwd: $(adb shell "run-as $PKG pwd" | tr -d '\r')"
-    adb shell "run-as $PKG sh -c 'cat > $TOKEN_ABS && chmod 600 $TOKEN_ABS'" <"$host_token"
+    # A freshly installed app has no files/ directory yet: create it before streaming the token.
+    adb shell "run-as $PKG mkdir -p $TOKEN_DIR"
+    adb shell "run-as $PKG sh -c 'cat > $TOKEN_ABS && chmod 600 $TOKEN_ABS'" <"$HOST_TOKEN"
     adb shell "run-as $PKG ls -l $TOKEN_ABS"
 
     staged_size=$(adb shell "wc -c < $TOKEN_STAGE" | tr -d ' \r')
@@ -72,14 +75,21 @@ stage_token() {
     [ "$staged_size" = "$app_size" ] || fail "token copy mismatch: staged=$staged_size app=$app_size"
 
     adb shell rm -f "$TOKEN_STAGE"
-    rm -f "$host_token"
+    rm -f "$HOST_TOKEN"
+    HOST_TOKEN=""
     log "token delivered to app storage ($app_size bytes), staging copy removed"
 }
 
 cleanup_token() {
     # Best effort: the app may already be uninstalled by the Gradle cleanup task.
     adb shell rm -f "$TOKEN_STAGE" >/dev/null 2>&1 || true
+    [ -n "$HOST_TOKEN" ] && rm -f "$HOST_TOKEN"
     adb shell "run-as $PKG rm -f $TOKEN_ABS" >/dev/null 2>&1 || true
+    if adb shell "run-as $PKG ls $TOKEN_ABS" >/dev/null 2>&1; then
+        log "WARNING: token file is still on the device after cleanup"
+    else
+        log "token removed from device storage"
+    fi
 }
 
 scan_for_token_leaks() {
@@ -120,6 +130,7 @@ summarize_results() {
 
 main() {
     adb wait-for-device
+    log "device uptime at test start: $(adb shell cat /proc/uptime | tr -d '\r')"
     apply_network_condition
     if [ "$SUITE" = "internet" ]; then
         trap cleanup_token EXIT
