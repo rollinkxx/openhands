@@ -68,6 +68,16 @@ class MainActivity : Activity(), WebController.Listener {
         super.onActivityResult(requestCode, resultCode, data)
     }
 
+    override fun onResume() {
+        super.onResume()
+        controller.setVisible(true)
+    }
+
+    override fun onPause() {
+        controller.setVisible(false)
+        super.onPause()
+    }
+
     override fun onDestroy() {
         networkWatcher?.stop()
         controller.destroy()
@@ -225,6 +235,20 @@ class MainActivity : Activity(), WebController.Listener {
     override fun onPageLoaded() {
         retryGate.onLoaded()
         binding.pullToRefresh.finishRefresh()
+    }
+
+    // endregion
+
+    // region header title
+
+    /**
+     * The header names the conversation that is open. The full name goes into the content
+     * description, because the bar itself cuts long names with an ellipsis.
+     */
+    override fun onConversationTitle(raw: String?) {
+        val title = ConversationTitle.display(raw, getString(R.string.app_name))
+        binding.toolbarTitle.text = ConversationTitle.truncate(title)
+        binding.toolbarTitle.contentDescription = title
     }
 
     // endregion

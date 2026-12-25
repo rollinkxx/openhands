@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
+import android.widget.TextView
 import android.webkit.CookieManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -139,7 +140,20 @@ class ScreenshotTest {
         captureHeader("header-light", FakeServer.LIGHT_PAGE)
     }
 
-    private fun captureHeader(name: String, page: String) {
+    /** The header must name the open conversation; this frame is the evidence. */
+    @Test
+    fun headerTitle() {
+        captureHeader(
+            "header-title",
+            FakeServer.conversationPage(
+                title = CONVERSATION_TITLE,
+                text = "Tampilan percakapan",
+            ),
+            expectedHeader = CONVERSATION_TITLE,
+        )
+    }
+
+    private fun captureHeader(name: String, page: String, expectedHeader: String? = null) {
         val fake = FakeServer().also {
             it.pageHtml = page
             it.start()
@@ -159,9 +173,22 @@ class ScreenshotTest {
                 }
                 applied
             }
+            if (expectedHeader != null) {
+                // The frame is only evidence once the bar shows the conversation, not the app name.
+                scenario.awaitCondition("header never showed '$expectedHeader'") {
+                    scenario.headerText() == expectedHeader
+                }
+                Log.i("OpenHandsWebDiag", "header title shown='${scenario.headerText()}'")
+            }
             scenario.awaitDeferredFrame()
             Screenshots.capture(name)
         }
+    }
+
+    private fun ActivityScenario<MainActivity>.headerText(): String {
+        var text = ""
+        onActivity { text = it.findViewById<TextView>(R.id.toolbarTitle).text.toString() }
+        return text
     }
 
     private fun clearCookies() {
@@ -220,5 +247,6 @@ class ScreenshotTest {
         const val POLL_INTERVAL_MS = 100L
         const val PROBE_INTERVAL_MS = 500L
         const val SETTLE_MS = 3_000L
+        const val CONVERSATION_TITLE = "Perbaiki pemilih berkas"
     }
 }
