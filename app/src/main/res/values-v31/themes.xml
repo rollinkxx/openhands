@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- API 31+ draws the system splash from these attributes, so the first frame is the app
+         background instead of a white window. No splashscreen library is needed. -->
+    <style name="Theme.OpenHandsMobile" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@drawable/bg_scene</item>
+        <item name="android:windowSplashScreenBackground">@color/scene_top</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenAnimationDuration">200</item>
+    </style>
+</resources>

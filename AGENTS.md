@@ -1,8 +1,9 @@
 # AGENTS.md
 
 Android app `dev.openhands.mobile` (Kotlin, View system, single activity).
-Phase 1 status: token login, WebView shell and tilt UI implemented; verified by local builds,
-JVM unit tests, compiled Espresso tests and CI emulator runs.
+v1.1.0 status: WebView-only wrapper. There is no in-app login and no stored credential; the
+site's own OAuth flow (GitHub, Bitbucket, GitLab) runs inside the WebView. Verified by local
+builds, JVM unit tests, Espresso tests and CI emulator runs.
 
 ## Toolchain in this sandbox (no root, no Docker, no KVM)
 
@@ -45,74 +46,72 @@ copy it into the repo or into command output. CI receives it through repository 
 
 | File | Role |
 | --- | --- |
-| `MainActivity.kt` | activity: login form, splash, web/offline panels, toolbar, back handling |
-| `AuthClient.kt` | `GET /api/v1/users/me` with `Authorization: Bearer` |
-| `TokenStore.kt` | AES-GCM token at rest via Android Keystore, stored in `openhands_auth` prefs |
-| `LoginLimiter.kt` | 5 failures / 5 min window -> 60 s lockout |
+| `MainActivity.kt` | activity: splash, web/offline panels, toolbar, sign-out, back handling |
 | `UrlPolicy.kt` | internal vs external vs blocked navigation; keeps OAuth hosts (`*.all-hands.dev`, github.com login paths, accounts.google.com) inside the WebView |
-| `WebController.kt` | WebView setup, cookie persistence, dark mode, error/reload state |
-| `TiltFrameLayout.kt` | 3D tilt/parallax shell (cancels own touches so WebView keeps scrolling) |
-| `OpenHandsApp.kt` | cold-start timing splits logged under `OpenHandsStartup` |
-| `AppStatus.kt` | `screen`/`auth`/`web` state (`AppScreen`, `AuthStatus`, `WebStatus`) plus `webLoadAttempts`; tests poll this instead of sleeping |
+| `WebController.kt` | WebView setup (cache mode, renderer priority, debugging off in release), cookie persistence, dark mode, error/reload state |
+| `PullToRefreshLayout.kt` | dependency-free pull-to-refresh: drags the WebView down only when it is at the top |
+| `NetworkWatcher.kt` | `registerDefaultNetworkCallback` wrapper |
+| `RetryGate.kt` | one automatic reload per error episode |
+| `Preconnect.kt` | background DNS/TLS warm-up for the web app |
+| `OpenHandsApp.kt` | cold-start timing splits logged under `OpenHandsStartup`, starts the preconnect |
+| `AppStatus.kt` | `screen`/`web` state (`AppScreen`, `WebStatus`) plus `webLoadAttempts`; tests poll this instead of sleeping |
 
 ## Tests
 
 ```bash
-./gradlew testDebugUnitTest          # UrlPolicy, LoginLimiter
-./gradlew assembleDebugAndroidTest   # compiles Espresso suites
+./gradlew testDebugUnitTest          # UrlPolicy, RetryGate
+./gradlew assembleDebugAndroidTest   # compiles the Espresso suites
 ```
 
-- `LoginFlowTest` runs against `FakeServer` (loopback HTTP), so it needs no internet: login
-  errors, 401 handling, web load, rotation survival, offline retry panel, HTTP-500 handling and
-  logout. Every wait polls `AppStatus` with a bounded `awaitCondition` (100 ms interval) and the
-  timeout message prints the state actually reached; there are no fixed sleeps. Buttons are
-  clicked with `performClick()` on the main thread, because Espresso's coordinate click can land
-  on the soft keyboard on API 36.
-- `InternetSuite` is tagged `@RequiresInternet` and validates a real token. CI stages the token
-  as a private file, never as a Gradle property or instrumentation argument:
-  `printf '%s' "$OPENHANDS_TEST_TOKEN" | adb shell run-as dev.openhands.mobile sh -c 'cat > files/openhands_test_token; chmod 600 files/openhands_test_token'`.
-  The test reads `filesDir/openhands_test_token`, deletes it when finished, and the job fails if
-  the token shows up in test reports or logcat. It also taps the site's login control and logs
-  only the resulting scheme/host/path, to prove the OAuth redirect stays inside the WebView.
-- Deterministic runs must exclude it with
-  `-Pandroid.testInstrumentationRunnerArguments.notAnnotation=dev.openhands.mobile.RequiresInternet`.
+- `WebViewFlowTest` runs against `FakeServer` (loopback HTTP), so it needs no internet: page
+  load without any login screen, offline panel plus retry, sign-out clearing the site cookie,
+  and pull-to-refresh starting a new load. Every wait polls `AppStatus` with a bounded
+  `awaitCondition` (100 ms interval) and the timeout message prints the state actually reached;
+  there are no fixed sleeps. Buttons are clicked with `performClick()` on the main thread,
+  because Espresso's coordinate click can land on the soft keyboard on API 36.
+- `AccessibilityTest` walks the live hierarchy and fails on a clickable control without text or
+  `contentDescription`, or smaller than 48dp.
+- `ScreenshotTest` is tagged `@ScreenshotOnly` and excluded from the matrix with
+  `-Pandroid.testInstrumentationRunnerArguments.notAnnotation=dev.openhands.mobile.ScreenshotOnly`.
 
 ## CI
 
 `Lint` stays at 0/0. Instrumentation logic lives in `scripts/run-instrumented-tests.sh`
-(`NETWORK_CONDITION` + `SUITE` env): emulator-runner executes `script:` line by line through
-`sh -c`, so multi-line `if` blocks in the workflow break. The script applies the network
-condition, stages the token, runs Gradle, scans for leaks and prints test counts.
+(`NETWORK_CONDITION` env): emulator-runner executes `script:` line by line through `sh -c`, so
+multi-line `if` blocks in the workflow break. The script applies the network condition, runs
+Gradle and prints test counts.
 
-`.github/workflows/android-emulator.yml` (push to `feat/android-mobile`, `workflow_dispatch`):
-decode keystore secret, build debug + signed release, verify signature and print certificate
-validity, run lint/unit tests, then instrumentation on API 34 and 36 under normal / slow
-(`-netdelay gsm -netspeed gsm`) / offline conditions, plus the real-token suite and a cold-start
-measurement (`am start -W` + `OpenHandsStartup` logcat splits).
+`.github/workflows/android-emulator.yml` (push to `main` or `feat/webview-only`, PR to `main`,
+`workflow_dispatch`): decode keystore secret, build debug + signed release, verify signature,
+enforce the 61,440-byte APK budget, run lint/unit tests, then instrumentation on API 34 and 36
+under normal / slow (`-netdelay gsm -netspeed gsm`) / offline conditions, plus a screenshot job
+that also measures cold start three times per build (`am start -W` + `OpenHandsStartup` splits).
+`.github/workflows/release.yml` builds the signed APK for a `v*` tag and attaches it to the
+GitHub Release.
 
 ## Notes
 
 - No emulator is possible in this sandbox: `/dev/kvm` is absent. Instrumentation tests are
   compiled here and executed in CI.
-- Never print, log, or commit OpenHands tokens (`sk-oh-...`). Runtime credentials must come from user input or a gitignored local property.
+- The app holds no credentials: never add token storage, token input or token staging back.
 - Lint must stay at 0 errors/0 warnings without a baseline; do not disable R8 or `shrinkResources` to make builds pass.
 - Debug-only extras (`debug_api_base`, `debug_web_url`) let instrumentation tests point the app
   at the loopback server; R8 strips them from release builds.
 - The retry panel is driven only by main-frame `onReceivedError`. `onPageFinished` dismisses it
   only when that load did not fail, because Chromium also finishes its own error page.
 - targetSdk 36 enforces edge-to-edge: `MainActivity.applyWindowInsets()` consumes system bar and
-  IME insets, and the login card sits in a ScrollView so the button stays reachable.
-- `enterWeb()` creates the WebView whenever `controller.webView == null`, because the login path
-  (SPLASH to LOGIN to WEB) never passes through the splash branch that used to create it.
+  IME insets.
+- `enterWeb()` creates the WebView whenever `controller.webView == null`, so a restored WEB
+  screen and the splash path share one code path.
 - Cleartext http is debug-only: `app/src/debug/res/xml/network_security_config.xml` allows it for
   127.0.0.1, ::1 and localhost, and `UrlPolicy` treats those hosts as INTERNAL only when
   `BuildConfig.DEBUG`. The release manifest keeps `usesCleartextTraffic="false"`.
 - `Startup.mark()` writes `Log.i("OpenHandsStartup", "<ms>ms <label>")` in every build type;
   `adb logcat -s OpenHandsStartup:V` shows the cold-start splits that `am start -W` cannot.
-- The token is read from the keystore on the executor, never on the main thread during onCreate.
 - `scripts/capture-screenshots.sh` runs `ScreenshotTest` via `am instrument` (class annotated
-  `@ScreenshotOnly`, excluded from the Gradle suites) and pulls login/web/offline PNGs out of app
-  storage before anything is uninstalled.
-- The real-token suite receives its token through `/data/user/0/dev.openhands.mobile/files/`
-  written by `run-as` from stdin; `run-as` does not always start in the app data directory, so the
-  script writes an absolute path.
+  `@ScreenshotOnly`, excluded from the Gradle suites), pulls splash/web/offline PNGs out of app
+  storage before anything is uninstalled, then measures cold start three times for debug and
+  release.
+- API 31+ splash comes from `values-v31/themes.xml` (`windowSplashScreenBackground`,
+  `windowSplashScreenAnimatedIcon`); no splashscreen library is used. The base themes set
+  `windowBackground` to the same gradient so API 26-30 never flash white either.

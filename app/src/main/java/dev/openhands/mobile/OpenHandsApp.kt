@@ -30,5 +30,7 @@ class OpenHandsApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Startup.mark("application.onCreate")
+        // Off the main thread: the first WebView request then reuses the warm connection.
+        Preconnect.warmUp(AppConfig.OFFICIAL_WEB)
     }
 }

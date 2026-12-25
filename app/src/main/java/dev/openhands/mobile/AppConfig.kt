@@ -2,9 +2,7 @@ package dev.openhands.mobile
 
 import android.content.Intent
 
-data class Endpoints(val apiBase: String, val webUrl: String) {
-    val meUrl: String get() = apiBase.trimEnd('/') + "/api/v1/users/me"
-}
+data class Endpoints(val apiBase: String, val webUrl: String)
 
 object AppConfig {
     const val ALLOWED_HOST_SUFFIX = "all-hands.dev"

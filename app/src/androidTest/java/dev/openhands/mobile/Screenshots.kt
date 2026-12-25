@@ -14,6 +14,20 @@ object Screenshots {
         InstrumentationRegistry.getArguments().getString("screenshots") == "true"
     }
 
+    /** Single frame, no stability wait: for screens that are animated or short lived. */
+    fun captureNow(name: String) {
+        if (!enabled) return
+        val shot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+            ?: error("screenshot $name could not be taken")
+        val dir = File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, DIR)
+            .apply { mkdirs() }
+        FileOutputStream(File(dir, "$name.png")).use {
+            shot.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        shot.recycle()
+        Log.i("OpenHandsWebDiag", "capture $name kind=single-frame")
+    }
+
     fun capture(name: String) {
         check(captureFrame(name, allowUniformWithContent = false)) {
             "screenshot $name stayed uniform (no visible content)"

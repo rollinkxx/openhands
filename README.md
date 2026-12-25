@@ -1,13 +1,23 @@
 # OpenHands Mobile
 
-Android client for <https://app.all-hands.dev>, packaged as `dev.openhands.mobile`.
-The app validates an OpenHands token (`sk-oh-...`) against the REST API and then hosts the
-official site in a hardened WebView with a 3D tilt shell.
+Android wrapper for <https://app.all-hands.dev>, packaged as `dev.openhands.mobile`.
+The app opens the official site in a hardened WebView; signing in happens on the site itself
+through GitHub, Bitbucket or GitLab. The app stores no credentials of its own.
 
 - Kotlin, Android View system, single activity, minSdk 26 / targetSdk 36.
 - R8 full mode with resource shrinking in release; release artifacts are always signed.
-- Tokens are entered at runtime, encrypted with an Android Keystore AES key, and never stored
-  in the repository.
+- Release APK budget: 61,440 bytes, enforced by CI.
+
+## What the app does
+
+| Area | Behaviour |
+| --- | --- |
+| Start | Splash (system splash on API 31+, in-app splash on 26-30) then the site. |
+| Sign in | The site's own OAuth flow inside the WebView; the session cookie stays in the WebView. |
+| Sign out | "Keluar situs" clears the WebView cookies and reloads the site. |
+| Refresh | Pull down at the top of the page, the toolbar button, or the offline panel's retry. |
+| Network | A transport error shows a retry panel; when the network returns the page reloads once. |
+| Links | Only `https` on `all-hands.dev` (plus the OAuth providers) stays in the WebView; other links open in the browser. |
 
 ## Build locally
 
@@ -32,11 +42,21 @@ Alternatively provide a gitignored `keystore.properties` (`storeFile`, `storePas
 
 ## Tests
 
-- `app/src/test` - JVM unit tests for URL policy and the login rate limiter.
-- `app/src/androidTest` - Espresso tests against a loopback HTTP server (`FakeServer`), plus a
-  real-network suite tagged `@RequiresInternet`; CI stages the token as a private 0600 file via
-  `adb shell run-as`, never as a Gradle property or instrumentation argument.
+- `app/src/test` - JVM unit tests for the URL policy and the network-retry gate.
+- `app/src/androidTest` - Espresso tests against a loopback HTTP server (`FakeServer`):
+  page load, offline panel, sign-out cookie clearing, pull-to-refresh, and an accessibility
+  walk that rejects unlabelled or too-small clickable controls.
+- `ScreenshotTest` (tagged `@ScreenshotOnly`) captures `splash.png`, `web.png` and `offline.png`
+  and is run by the screenshot job, not by the deterministic matrix.
 
 CI (`.github/workflows/android-emulator.yml`) builds the signed APK, runs lint and unit tests,
-then runs the instrumentation suites on API 34/36 emulators under normal, slow and offline
-network conditions.
+enforces the APK size budget, then runs the instrumentation suite on API 34/36 emulators under
+normal, slow and offline network conditions, plus a screenshot and cold-start job.
+`.github/workflows/release.yml` builds the signed APK for a `v*` tag and attaches it to the
+GitHub Release.
+
+## History
+
+v1.0.0 shipped an in-app token login. The site authenticates its UI with an OAuth session
+cookie, so an API token could open the app but never the site's session; v1.1.0 removes the
+token login entirely and relies on the site's own sign-in.

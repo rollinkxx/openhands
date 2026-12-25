@@ -39,6 +39,7 @@ class WebController(
         fun onExternalUrl(url: String)
         fun onRendererGone()
         fun onOfflineChanged(offline: Boolean)
+        fun onPageLoaded()
     }
 
     var webView: WebView? = null
@@ -123,7 +124,14 @@ class WebController(
             setAcceptThirdPartyCookies(view, false)
         }
 
+        // Release builds must not expose the WebView to remote debugging.
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        // Keep the renderer alive while the app is visible; the site is a single page app and
+        // losing the renderer costs a full reload.
+        view.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+
         with(view.settings) {
+            cacheMode = WebSettings.LOAD_DEFAULT
             javaScriptEnabled = true
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
@@ -189,6 +197,7 @@ class WebController(
                 if (!errorThisLoad) {
                     AppStatus.web = WebStatus.Loaded
                     listener.onOfflineChanged(false)
+                    listener.onPageLoaded()
                 }
                 probePage(view, stage = "finished")
             }
