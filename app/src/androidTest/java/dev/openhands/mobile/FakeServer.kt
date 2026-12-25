@@ -94,15 +94,34 @@ class FakeServer : Closeable {
                 "</style></head><body><div id=\"wrapper\"><div id=\"inner\">" +
                 "<h1>Percakapan lama</h1></div></div></body></html>"
 
+        /**
+         * A conversation-shaped page: heading, paragraphs and cards. A page with a single heading
+         * leaves more than 90% of the frame in one colour, which the screenshot gate rejects as
+         * uniform, so the fixtures carry real content.
+         */
         const val DARK_PAGE =
-            "<!doctype html><html><head><title>Gelap</title></head>" +
-                "<body style=\"margin:0;background:#181818;color:#eee\">" +
-                "<h1>Percakapan gelap</h1></body></html>"
+            "<!doctype html><html><head><title>Gelap</title><style>" +
+                "body{margin:0;background:#181818;color:#eee;font:16px/1.5 sans-serif}" +
+                "main{padding:16px}h1{font-size:20px;margin:0 0 12px}p{margin:0 0 12px}" +
+                ".card{background:#232323;border:1px solid #3a3a3a;border-radius:12px;" +
+                "padding:12px;margin-bottom:12px}" +
+                "</style></head><body><main><h1>Percakapan gelap</h1>" +
+                "<p>Pesan pertama dari pengguna.</p>" +
+                "<div class=\"card\">Balasan asisten dengan latar kartu.</div>" +
+                "<div class=\"card\">Balasan kedua yang lebih panjang, supaya kartu " +
+                "menutupi lebih banyak tinggi layar.</div></main></body></html>"
 
         const val LIGHT_PAGE =
-            "<!doctype html><html><head><title>Terang</title></head>" +
-                "<body style=\"margin:0;background:#f5f5f5;color:#111\">" +
-                "<h1>Percakapan terang</h1></body></html>"
+            "<!doctype html><html><head><title>Terang</title><style>" +
+                "body{margin:0;background:#f5f5f5;color:#111;font:16px/1.5 sans-serif}" +
+                "main{padding:16px}h1{font-size:20px;margin:0 0 12px}p{margin:0 0 12px}" +
+                ".card{background:#ffffff;border:1px solid #d0d0d0;border-radius:12px;" +
+                "padding:12px;margin-bottom:12px}" +
+                "</style></head><body><main><h1>Percakapan terang</h1>" +
+                "<p>Pesan pertama dari pengguna.</p>" +
+                "<div class=\"card\">Balasan asisten dengan latar kartu.</div>" +
+                "<div class=\"card\">Balasan kedua yang lebih panjang, supaya kartu " +
+                "menutupi lebih banyak tinggi layar.</div></main></body></html>"
 
         const val DEFAULT_PAGE =
             "<!doctype html><html><head><title>Uji</title></head>" +

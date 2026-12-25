@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.ColorDrawable
 import android.os.SystemClock
+import android.util.Log
 import android.view.View
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
@@ -71,9 +72,17 @@ class HeaderThemeTest {
             val header = scenario.headerColor()
                 ?: throw AssertionError("header colour was never applied")
             val text = scenario.textColor()
-            return Header(header, text, SurfacePalette.contrast(header, text))
+            val contrast = SurfacePalette.contrast(header, text)
+            Log.i(
+                "OpenHandsWebDiag",
+                "header theme measured header=#${hex(header)} text=#${hex(text)} " +
+                    "contrast=${(contrast * 100).toInt() / 100.0}",
+            )
+            return Header(header, text, contrast)
         }
     }
+
+    private fun hex(color: Rgb): String = Integer.toHexString(color.toArgb() and 0xFFFFFF)
 
     private fun ActivityScenario<MainActivity>.headerColor(): Rgb? {
         var color: Rgb? = null

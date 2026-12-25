@@ -37,6 +37,12 @@ adb shell am instrument -w \
 instrument_rc=${PIPESTATUS[0]}
 set -e
 
+# `am instrument` exits 0 even when a test fails, so the verdict is read from its output.
+if [ "$instrument_rc" -ne 0 ] || ! tr -d '\r' <instrument.txt | grep -qE '^OK \([0-9]+ tests?\)'; then
+    cat instrument.txt
+    fail "ScreenshotTest did not report OK (am instrument exit $instrument_rc)"
+fi
+
 for name in splash web offline header-dark header-light; do
     if adb shell "run-as $PKG ls files/screenshots/$name.png" >/dev/null 2>&1; then
         adb exec-out "run-as $PKG cat files/screenshots/$name.png" >"$OUT_DIR/$name.png"
@@ -68,10 +74,9 @@ adb logcat -d \
 log "web diagnostics:"
 cat web-diagnostics.txt
 
-[ "$instrument_rc" -eq 0 ] || { cat instrument.txt; fail "ScreenshotTest failed (exit $instrument_rc)"; }
-
 # ScreenshotTest already rejects uniform frames; here only presence and a sane size are checked.
-for name in splash offline; do
+# The fixture pages are gated too: a missing header shot means the header never settled.
+for name in splash offline header-dark header-light; do
     [ -s "$OUT_DIR/$name.png" ] || fail "screenshot $name.png was not captured"
     size=$(stat -c %s "$OUT_DIR/$name.png")
     [ "$size" -ge 2000 ] || fail "screenshot $name.png is too small ($size bytes)"
