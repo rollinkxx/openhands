@@ -1,27 +1,28 @@
 package dev.openhands.mobile
 
 import android.app.Application
-import android.util.TimingLogger
 import android.os.SystemClock
+import android.util.Log
 import android.view.Choreographer
 
-/** Emits cold-start splits to logcat under the OpenHandsStartup tag. */
+/**
+ * Cold-start splits. Logged unconditionally so `adb logcat -s OpenHandsStartup:V` works on
+ * release builds too (TimingLogger stays silent unless its tag is loggable at DEBUG).
+ */
 object Startup {
-    private val logger by lazy { TimingLogger("OpenHandsStartup", "cold start") }
+    private const val TAG = "OpenHandsStartup"
+
     private val start = SystemClock.uptimeMillis()
     private var firstFrameLogged = false
 
     fun mark(label: String) {
-        logger.addSplit(label)
+        Log.i(TAG, "${SystemClock.uptimeMillis() - start}ms $label")
     }
 
     fun markFirstFrame() {
         if (firstFrameLogged) return
         firstFrameLogged = true
-        Choreographer.getInstance().postFrameCallback {
-            logger.addSplit("first frame @${SystemClock.uptimeMillis() - start}ms")
-            logger.dumpToLog()
-        }
+        Choreographer.getInstance().postFrameCallback { mark("first frame") }
     }
 }
 

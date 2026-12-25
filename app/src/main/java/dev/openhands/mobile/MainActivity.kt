@@ -40,7 +40,9 @@ class MainActivity : Activity(), WebController.Listener {
         tokenStore = TokenStore(this)
         authClient = AuthClient(endpoints)
         binding = ActivityMainBinding.inflate(layoutInflater)
+        Startup.mark("layout inflated")
         setContentView(binding.root)
+        Startup.mark("content view attached")
 
         controller = WebController(this, binding.webContainer, binding.webProgress, endpoints, this)
         applyWindowInsets()
@@ -95,13 +97,27 @@ class MainActivity : Activity(), WebController.Listener {
         binding.toolbarLogout.setOnClickListener { logout() }
     }
 
+    /**
+     * Reads the keystore-backed token off the main thread: decrypting on a cold start costs a
+     * keystore round trip and used to block the first frame.
+     */
     private fun openNextScreen(savedInstanceState: Bundle?) {
-        val token = tokenStore.load()
-        if (token == null) {
-            mainHandler.postDelayed({ if (screen == AppScreen.SPLASH) showScreen(AppScreen.LOGIN) }, SPLASH_MIN_MS)
-        } else {
-            mainHandler.postDelayed({ if (screen == AppScreen.SPLASH) enterWeb(savedInstanceState) }, SPLASH_MIN_MS)
-            silentValidate(token)
+        val splashDeadline = android.os.SystemClock.uptimeMillis() + SPLASH_MIN_MS
+        executor.execute {
+            val token = tokenStore.load()
+            Startup.mark("token lookup finished (keystore off main thread)")
+            mainHandler.post {
+                val delay = (splashDeadline - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L)
+                if (token == null) {
+                    mainHandler.postDelayed(
+                        { if (screen == AppScreen.SPLASH) showScreen(AppScreen.LOGIN) },
+                        delay,
+                    )
+                } else {
+                    mainHandler.postDelayed({ if (screen == AppScreen.SPLASH) enterWeb(savedInstanceState) }, delay)
+                    silentValidate(token)
+                }
+            }
         }
     }
 

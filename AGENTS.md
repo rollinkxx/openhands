@@ -107,6 +107,12 @@ measurement (`am start -W` + `OpenHandsStartup` logcat splits).
 - Cleartext http is debug-only: `app/src/debug/res/xml/network_security_config.xml` allows it for
   127.0.0.1, ::1 and localhost, and `UrlPolicy` treats those hosts as INTERNAL only when
   `BuildConfig.DEBUG`. The release manifest keeps `usesCleartextTraffic="false"`.
+- `Startup.mark()` writes `Log.i("OpenHandsStartup", "<ms>ms <label>")` in every build type;
+  `adb logcat -s OpenHandsStartup:V` shows the cold-start splits that `am start -W` cannot.
+- The token is read from the keystore on the executor, never on the main thread during onCreate.
+- `scripts/capture-screenshots.sh` runs `ScreenshotTest` via `am instrument` (class annotated
+  `@ScreenshotOnly`, excluded from the Gradle suites) and pulls login/web/offline PNGs out of app
+  storage before anything is uninstalled.
 - The real-token suite receives its token through `/data/user/0/dev.openhands.mobile/files/`
   written by `run-as` from stdin; `run-as` does not always start in the app data directory, so the
   script writes an absolute path.

@@ -107,12 +107,30 @@ scan_for_token_leaks() {
     log "token not present in reports or logcat"
 }
 
+# Release APK is minified, so it is the honest cold-start number; skipped when it was not built.
+measure_release_cold_start() {
+    local apk=app/build/outputs/apk/release/app-release.apk
+    if [ ! -f "$apk" ]; then
+        log "release APK not present, skipping release cold start"
+        return 0
+    fi
+    log "measuring release cold start"
+    adb uninstall "$PKG" >/dev/null 2>&1 || true
+    adb install -r "$apk"
+    adb shell am force-stop "$PKG"
+    adb logcat -c
+    adb shell am start -W -n "$PKG/.MainActivity" | tee cold-start-release.txt
+    sleep 2
+    adb logcat -d -s OpenHandsStartup:V | tee startup-splits-release.txt
+    adb uninstall "$PKG" >/dev/null 2>&1 || true
+}
+
 run_tests() {
     local filter
     if [ "$SUITE" = "internet" ]; then
         filter="-Pandroid.testInstrumentationRunnerArguments.annotation=dev.openhands.mobile.RequiresInternet"
     else
-        filter="-Pandroid.testInstrumentationRunnerArguments.notAnnotation=dev.openhands.mobile.RequiresInternet"
+        filter="-Pandroid.testInstrumentationRunnerArguments.notAnnotation=dev.openhands.mobile.RequiresInternet,dev.openhands.mobile.ScreenshotOnly"
     fi
     log "running connectedDebugAndroidTest (SUITE=$SUITE)"
     ./gradlew connectedDebugAndroidTest "$filter" --console=plain
@@ -150,6 +168,7 @@ main() {
         adb logcat -d -s OpenHandsStartup:V | tee startup-splits.txt
         cleanup_token
         trap - EXIT
+        measure_release_cold_start
     fi
     summarize_results
 }

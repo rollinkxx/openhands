@@ -1,0 +1,121 @@
+package dev.openhands.mobile
+
+import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
+import android.view.View
+import android.webkit.CookieManager
+import android.widget.EditText
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import org.junit.After
+import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Captures layout screenshots for review. Run with
+ * `am instrument -w -e screenshots true -e class dev.openhands.mobile.ScreenshotTest ...`.
+ */
+@RunWith(AndroidJUnit4::class)
+@ScreenshotOnly
+class ScreenshotTest {
+
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private var server: FakeServer? = null
+
+    @Before
+    fun setUp() {
+        context.getSharedPreferences("openhands_auth", Context.MODE_PRIVATE).edit().clear().commit()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            CookieManager.getInstance().removeAllCookies(null)
+        }
+        AppStatus.reset()
+    }
+
+    @After
+    fun tearDown() {
+        server?.close()
+        context.getSharedPreferences("openhands_auth", Context.MODE_PRIVATE).edit().clear().commit()
+        AppStatus.reset()
+    }
+
+    @Test
+    fun loginAndRealSite() {
+        val tokenFile = File(context.filesDir, TOKEN_FILE)
+        val token = tokenFile.takeIf { it.isFile }?.readText()?.trim()
+        assumeTrue("token file $TOKEN_FILE is missing", !token.isNullOrEmpty())
+
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.awaitCondition("login screen was not reached") { AppStatus.screen == AppScreen.LOGIN }
+            Screenshots.capture("login")
+            scenario.onActivity { activity ->
+                activity.findViewById<EditText>(R.id.tokenInput).setText(token)
+                activity.findViewById<View>(R.id.loginButton).performClick()
+            }
+            scenario.awaitCondition("token was not accepted", timeoutMs = 60_000L) {
+                AppStatus.auth == AuthStatus.Accepted
+            }
+            scenario.awaitCondition("web screen was not reached", timeoutMs = 60_000L) {
+                AppStatus.screen == AppScreen.WEB
+            }
+            scenario.awaitCondition("real site did not finish loading", timeoutMs = 90_000L) {
+                AppStatus.web == WebStatus.Loaded
+            }
+            Screenshots.capture("web")
+        }
+    }
+
+    @Test
+    fun offlinePanel() {
+        val fake = FakeServer().also { it.start() }
+        server = fake
+        val intent = Intent(context, MainActivity::class.java).apply {
+            putExtra(AppConfig.EXTRA_API_BASE, fake.baseUrl)
+            putExtra(AppConfig.EXTRA_WEB_URL, fake.baseUrl + "/")
+        }
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            scenario.awaitCondition("login screen was not reached") { AppStatus.screen == AppScreen.LOGIN }
+            scenario.onActivity { activity ->
+                activity.findViewById<EditText>(R.id.tokenInput).setText("sk-oh-screenshot-token")
+                activity.findViewById<View>(R.id.loginButton).performClick()
+            }
+            scenario.awaitCondition("web screen was not reached") { AppStatus.screen == AppScreen.WEB }
+            scenario.awaitCondition("fake page was not loaded") { AppStatus.web == WebStatus.Loaded }
+
+            fake.close()
+            scenario.onActivity { it.findViewById<View>(R.id.toolbarReload).performClick() }
+            scenario.awaitCondition("offline panel did not appear") {
+                var panelVisible = false
+                scenario.onActivity { activity ->
+                    panelVisible = activity.findViewById<View>(R.id.offlinePanel).visibility == View.VISIBLE
+                }
+                AppStatus.web is WebStatus.Error && panelVisible
+            }
+            Screenshots.capture("offline")
+        }
+    }
+
+    private fun ActivityScenario<MainActivity>.awaitCondition(
+        reason: String,
+        timeoutMs: Long = 20_000L,
+        predicate: () -> Boolean,
+    ) {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (predicate()) return
+            Thread.sleep(POLL_INTERVAL_MS)
+        }
+        fail("Timeout after ${timeoutMs}ms: $reason (${AppStatus.describe()})")
+    }
+
+    private companion object {
+        const val TOKEN_FILE = "openhands_test_token"
+        const val POLL_INTERVAL_MS = 100L
+    }
+}
