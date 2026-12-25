@@ -121,6 +121,14 @@ class PullToRefreshLayout @JvmOverloads constructor(
         onRefresh?.invoke()
     }
 
+    /**
+     * Runs the refresh path without a touch gesture. Instrumentation tests use it to prove the
+     * reload wiring separately from the gesture that triggers it.
+     */
+    fun requestReloadForTest() {
+        startRefresh()
+    }
+
     /** Called by the activity once the page finished loading. */
     fun finishRefresh() {
         if (!refreshing) return

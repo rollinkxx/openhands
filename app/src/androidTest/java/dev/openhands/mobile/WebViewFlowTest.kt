@@ -3,13 +3,14 @@ package dev.openhands.mobile
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
-import android.view.MotionEvent
+import android.util.Log
 import android.view.View
 import android.webkit.CookieManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -91,24 +92,37 @@ class WebViewFlowTest {
     }
 
     @Test
-    fun pullToRefreshReloadsThePage() {
+    fun refreshHookReloadsThePage() {
         val fake = startServer()
         ActivityScenario.launch<MainActivity>(intentFor(fake)).use { scenario ->
             scenario.awaitCondition("page did not load") { AppStatus.web == WebStatus.Loaded }
             val attemptsBefore = AppStatus.webLoadAttempts
             scenario.onActivity { activity ->
-                val pull = activity.findViewById<View>(R.id.pullToRefresh)
-                val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 200f, 200f, 0)
-                val move = MotionEvent.obtain(0L, 120L, MotionEvent.ACTION_MOVE, 200f, 700f, 0)
-                val up = MotionEvent.obtain(0L, 240L, MotionEvent.ACTION_UP, 200f, 700f, 0)
-                pull.dispatchTouchEvent(down)
-                pull.dispatchTouchEvent(move)
-                pull.dispatchTouchEvent(up)
-                down.recycle()
-                move.recycle()
-                up.recycle()
+                activity.findViewById<PullToRefreshLayout>(R.id.pullToRefresh).requestReloadForTest()
             }
-            scenario.awaitCondition("pull to refresh did not reload") {
+            scenario.awaitCondition("the refresh hook did not reload") {
+                AppStatus.webLoadAttempts > attemptsBefore
+            }
+        }
+    }
+
+    @Test
+    fun pullGestureReloadsThePage() {
+        val fake = startServer()
+        ActivityScenario.launch<MainActivity>(intentFor(fake)).use { scenario ->
+            scenario.awaitCondition("page did not load") { AppStatus.web == WebStatus.Loaded }
+            val attemptsBefore = AppStatus.webLoadAttempts
+
+            // A real multi-step swipe through the input system, not a single synthetic event.
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            val width = device.displayWidth
+            val height = device.displayHeight
+            val startY = (height * 0.25f).toInt()
+            val endY = (height * 0.75f).toInt()
+            device.swipe(width / 2, startY, width / 2, endY, SWIPE_STEPS)
+            Log.i("OpenHandsWebDiag", "swipe $width x $startY->$endY steps=$SWIPE_STEPS")
+
+            scenario.awaitCondition("the pull gesture did not reload") {
                 AppStatus.webLoadAttempts > attemptsBefore
             }
         }
@@ -161,5 +175,6 @@ class WebViewFlowTest {
 
     private companion object {
         const val POLL_INTERVAL_MS = 100L
+        const val SWIPE_STEPS = 40
     }
 }
