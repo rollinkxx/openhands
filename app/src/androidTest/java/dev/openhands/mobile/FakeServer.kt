@@ -43,6 +43,13 @@ class FakeServer : Closeable {
     fun hasServed(pathPrefix: String): Boolean = requestPaths.any { it.startsWith(pathPrefix) }
 
     private fun handle(socket: Socket) {
+        // The WebView aborts requests on reload or navigation and closes the socket early, and an
+        // uncaught exception in a pool thread would kill the instrumented process.
+        runCatching { serve(socket) }
+        runCatching { socket.close() }
+    }
+
+    private fun serve(socket: Socket) {
         socket.use {
             val reader = BufferedReader(InputStreamReader(it.getInputStream(), Charsets.US_ASCII))
             val requestLine = reader.readLine() ?: return

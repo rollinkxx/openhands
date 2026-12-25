@@ -141,7 +141,10 @@ main() {
     run_tests
     if [ "$SUITE" = "internet" ]; then
         scan_for_token_leaks
+        # connectedAndroidTest uninstalls the app, so reinstall it before measuring cold start.
+        adb install -r app/build/outputs/apk/debug/app-debug.apk
         adb shell am force-stop "$PKG"
+        adb logcat -c
         adb shell am start -W -n "$PKG/.MainActivity" | tee cold-start.txt
         sleep 2
         adb logcat -d -s OpenHandsStartup:V | tee startup-splits.txt
