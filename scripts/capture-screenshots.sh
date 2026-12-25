@@ -68,17 +68,17 @@ adb shell "run-as $PKG rm -rf files/screenshots" >/dev/null 2>&1 || true
 
 [ "$instrument_rc" -eq 0 ] || { cat instrument.txt; fail "ScreenshotTest failed (exit $instrument_rc)"; }
 
-# A blank frame compresses to a few hundred bytes; anything under 10 KB means no UI was drawn.
+# ScreenshotTest already rejects flat frames; here only presence and a sane size are checked.
 for name in login offline; do
     [ -s "$OUT_DIR/$name.png" ] || fail "screenshot $name.png was not captured"
     size=$(stat -c %s "$OUT_DIR/$name.png")
-    [ "$size" -ge 10000 ] || fail "screenshot $name.png looks blank ($size bytes)"
+    [ "$size" -ge 2000 ] || fail "screenshot $name.png is too small ($size bytes)"
 done
 
 if [ -n "${OPENHANDS_TEST_TOKEN:-}" ]; then
     [ -s "$OUT_DIR/web.png" ] || fail "real-site screenshot web.png was not captured"
     web_size=$(stat -c %s "$OUT_DIR/web.png")
-    [ "$web_size" -ge 10000 ] || fail "screenshot web.png looks blank ($web_size bytes)"
+    [ "$web_size" -ge 2000 ] || fail "screenshot web.png is too small ($web_size bytes)"
 fi
 
 log "screenshots captured"
