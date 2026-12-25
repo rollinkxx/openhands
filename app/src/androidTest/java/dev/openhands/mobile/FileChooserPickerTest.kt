@@ -82,7 +82,7 @@ class FileChooserPickerTest {
             confirmSelection()
 
             awaitCondition("the WebView callback did not receive two URIs") {
-                AppStatus.fileChooserUris?.size == 2
+                AppStatus.fileChooserAnswered && AppStatus.fileChooserUris?.size == 2
             }
             val received = AppStatus.fileChooserUris.orEmpty()
             Log.i(TAG, "picker returned $received")

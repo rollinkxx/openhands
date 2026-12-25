@@ -117,6 +117,7 @@ class WebController(
             null
         }
         AppStatus.fileChooserUris = uris?.map { it.toString() }
+        AppStatus.fileChooserAnswered = true
         callback.onReceiveValue(uris)
         return true
     }

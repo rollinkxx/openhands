@@ -24,6 +24,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -111,8 +112,8 @@ class FileChooserIntentTest {
     @Test
     fun cancellingThePickerAnswersWithNull() {
         withPicker(multiple = true, accept = "image/*", result = null) {
-            awaitCondition("the chooser callback was never answered") { AppStatus.fileChooserUris != null }
-            assertEquals("cancel must answer with null, not an empty array", emptyList<String>(), AppStatus.fileChooserUris)
+            awaitCondition("the chooser callback was never answered") { AppStatus.fileChooserAnswered }
+            assertNull("cancel must answer with null, not an empty array", AppStatus.fileChooserUris)
         }
     }
 
@@ -178,7 +179,7 @@ class FileChooserIntentTest {
 
     private fun awaitUris(expected: Int): List<String> {
         awaitCondition("the WebView callback did not receive $expected URI(s)") {
-            AppStatus.fileChooserUris?.size == expected
+            AppStatus.fileChooserAnswered && AppStatus.fileChooserUris?.size == expected
         }
         return AppStatus.fileChooserUris.orEmpty()
     }
