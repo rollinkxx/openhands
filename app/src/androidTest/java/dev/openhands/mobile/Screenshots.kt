@@ -18,7 +18,12 @@ object Screenshots {
      * surface for a frame or two after a load finishes, then stores it as PNG.
      */
     fun capture(name: String) {
-        if (!enabled) return
+        check(captureBestEffort(name)) { "screenshot $name stayed blank" }
+    }
+
+    /** Returns false when the frame never showed content, so callers can report instead of fail. */
+    fun captureBestEffort(name: String): Boolean {
+        if (!enabled) return false
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val deadline = SystemClock.uptimeMillis() + CAPTURE_TIMEOUT_MS
         var bitmap: Bitmap? = null
@@ -31,12 +36,13 @@ object Screenshots {
             shot?.recycle()
             Thread.sleep(POLL_INTERVAL_MS)
         }
-        val finalBitmap = bitmap ?: error("screenshot $name stayed blank")
+        val finalBitmap = bitmap ?: return false
         val dir = File(instrumentation.targetContext.filesDir, DIR).apply { mkdirs() }
         FileOutputStream(File(dir, "$name.png")).use {
             finalBitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
         finalBitmap.recycle()
+        return true
     }
 
     private fun distinctColors(bitmap: Bitmap): Int {

@@ -284,4 +284,6 @@ jobs:
           path: |
             screenshots/
             instrument.txt
+            web-diagnostics.txt
+            web-render-log.txt
           if-no-files-found: warn

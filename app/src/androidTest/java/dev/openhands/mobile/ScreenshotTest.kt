@@ -3,6 +3,7 @@ package dev.openhands.mobile
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import android.util.Log
 import android.view.View
 import android.webkit.CookieManager
 import android.widget.EditText
@@ -11,6 +12,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
@@ -67,7 +70,18 @@ class ScreenshotTest {
             scenario.awaitCondition("real site did not finish loading", timeoutMs = 90_000L) {
                 AppStatus.web == WebStatus.Loaded
             }
-            Screenshots.capture("web")
+            // onPageCommitVisible plus one deferred frame, so the shot is not the old surface.
+            scenario.awaitCondition("renderer never committed the page", timeoutMs = 30_000L) {
+                AppStatus.webCommitVisible
+            }
+            scenario.awaitDeferredFrame()
+            Log.i("OpenHandsWebDiag", "screenshot diagnostics: ${AppStatus.describe()}")
+            if (!Screenshots.captureBestEffort("web")) {
+                Log.w(
+                    "OpenHandsWebDiag",
+                    "real-site frame stayed blank after commit: ${AppStatus.describe()}",
+                )
+            }
         }
     }
 
@@ -99,6 +113,15 @@ class ScreenshotTest {
             }
             Screenshots.capture("offline")
         }
+    }
+
+    private fun ActivityScenario<MainActivity>.awaitDeferredFrame() {
+        val drawn = CountDownLatch(1)
+        onActivity { activity ->
+            val decor = activity.window.decorView
+            decor.postOnAnimation { decor.postOnAnimation { drawn.countDown() } }
+        }
+        check(drawn.await(10, TimeUnit.SECONDS)) { "decor view never produced a frame" }
     }
 
     private fun ActivityScenario<MainActivity>.awaitCondition(

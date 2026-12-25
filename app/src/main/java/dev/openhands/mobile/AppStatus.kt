@@ -35,12 +35,32 @@ object AppStatus {
     @Volatile
     var webLoadAttempts: Int = 0
 
+    /** True once the renderer committed pixels for the current page (onPageCommitVisible). */
+    @Volatile
+    var webCommitVisible: Boolean = false
+
+    @Volatile
+    var webFinalUrl: String? = null
+
+    @Volatile
+    var webTitle: String? = null
+
+    /** `document.body.innerText.length`, or -1 when the probe could not run. */
+    @Volatile
+    var webTextLength: Int = -1
+
     fun reset() {
         screen = AppScreen.SPLASH
         web = WebStatus.Idle
         auth = AuthStatus.Idle
         webLoadAttempts = 0
+        webCommitVisible = false
+        webFinalUrl = null
+        webTitle = null
+        webTextLength = -1
     }
 
-    fun describe(): String = "screen=$screen auth=$auth web=$web loads=$webLoadAttempts"
+    fun describe(): String =
+        "screen=$screen auth=$auth web=$web loads=$webLoadAttempts commit=$webCommitVisible " +
+            "url=$webFinalUrl title=$webTitle textLength=$webTextLength"
 }

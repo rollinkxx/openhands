@@ -17,7 +17,9 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.util.Log
 import android.webkit.WebViewClient
+import org.json.JSONObject
 import android.widget.FrameLayout
 import android.widget.ProgressBar
 
@@ -165,8 +167,19 @@ class WebController(
                 lastUrl = url ?: lastUrl
                 errorThisLoad = false
                 AppStatus.webLoadAttempts++
+                AppStatus.webCommitVisible = false
+                AppStatus.webFinalUrl = url
+                AppStatus.webTitle = null
+                AppStatus.webTextLength = -1
                 progressBar.visibility = ProgressBar.VISIBLE
                 AppStatus.web = WebStatus.Loading
+            }
+
+            // Fires when the renderer has pixels for the current page, which is the earliest
+            // moment a screenshot can show content instead of the old surface.
+            override fun onPageCommitVisible(view: WebView, url: String?) {
+                AppStatus.webCommitVisible = true
+                probePage(view, stage = "commit")
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -177,9 +190,31 @@ class WebController(
                     AppStatus.web = WebStatus.Loaded
                     listener.onOfflineChanged(false)
                 }
+                probePage(view, stage = "finished")
             }
 
-            // Only a main-frame transport error shows the retry panel. HTTP status errors
+            /**
+     * Records what the page actually contains so a white screenshot can be told apart from a
+     * page without content. Values land in AppStatus and in logcat under OpenHandsWebDiag.
+     */
+    private fun probePage(view: WebView, stage: String) {
+        AppStatus.webFinalUrl = view.url ?: AppStatus.webFinalUrl
+        view.evaluateJavascript(PROBE_JS) { raw ->
+            val json = runCatching { JSONObject(raw) }.getOrNull()
+            val title = json?.optString("t").orEmpty()
+            val textLength = json?.optInt("n", -1) ?: -1
+            val href = json?.optString("u").orEmpty().ifEmpty { view.url.orEmpty() }
+            AppStatus.webFinalUrl = href
+            AppStatus.webTitle = title
+            AppStatus.webTextLength = textLength
+            Log.i(
+                "OpenHandsWebDiag",
+                "stage=$stage url=$href title=$title textLength=$textLength",
+            )
+        }
+    }
+
+    // Only a main-frame transport error shows the retry panel. HTTP status errors
             // (onReceivedHttpError) still render server content and must not replace it.
             override fun onReceivedError(
                 view: WebView,
@@ -268,5 +303,12 @@ class WebController(
 
     private companion object {
         const val FILE_CHOOSER_REQUEST = 1001
+
+        const val PROBE_JS =
+            "(function(){try{return JSON.stringify({" +
+                "'t':document.title||''," +
+                "'n':document.body?document.body.innerText.length:-1," +
+                "'u':location.href});" +
+                "}catch(e){return JSON.stringify({'t':'','n':-1,'u':location.href});}})()"
     }
 }
