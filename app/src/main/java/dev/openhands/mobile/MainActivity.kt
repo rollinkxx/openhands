@@ -229,6 +229,69 @@ class MainActivity : Activity(), WebController.Listener {
 
     // endregion
 
+    // region header theme
+
+    /**
+     * The header takes the colour of the page surface, so the app and the site do not look like two
+     * different apps. The last colour is kept while a reload runs, which avoids a flash.
+     */
+    override fun onSurfaceColor(body: String?, root: String?) {
+        val fallback = systemSurfaceColor()
+        val surface = SurfacePalette.resolve(body, SurfacePalette.resolve(root, fallback))
+        val text = SurfacePalette.textColorFor(surface)
+        applyHeaderColors(SurfacePalette.shiftForSeparation(surface, text), text)
+    }
+
+    private fun applyHeaderColors(header: Rgb, text: Rgb) {
+        val argb = header.toArgb()
+        binding.topBar.setBackgroundColor(argb)
+        // The root background shows through the status and navigation bar strips, because
+        // targetSdk 36 draws edge to edge.
+        binding.root.setBackgroundColor(argb)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = argb
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = argb
+        val textArgb = text.toArgb()
+        binding.toolbarTitle.setTextColor(textArgb)
+        binding.toolbarReload.setTextColor(textArgb)
+        binding.toolbarLogout.setTextColor(textArgb)
+        setLightSystemBarIcons(text.r == 0)
+    }
+
+    /** Light icons on a dark header, dark icons on a light one. */
+    private fun setLightSystemBarIcons(lightIcons: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val controller = window.insetsController ?: return
+            val mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            controller.setSystemBarsAppearance(if (lightIcons) mask else 0, mask)
+        } else {
+            @Suppress("DEPRECATION")
+            var flags = window.decorView.systemUiVisibility
+            flags = if (lightIcons) {
+                flags or android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                    android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            } else {
+                flags and (android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                    android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR).inv()
+            }
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = flags
+        }
+    }
+
+    /** Last fallback: the colour the current theme paints behind everything. */
+    private fun systemSurfaceColor(): Rgb {
+        val value = android.util.TypedValue()
+        val resolved = theme.resolveAttribute(android.R.attr.colorBackground, value, true)
+        val argb = if (resolved) value.data else android.graphics.Color.WHITE
+        return Rgb((argb shr 16) and 0xFF, (argb shr 8) and 0xFF, argb and 0xFF)
+    }
+
+
+    // endregion
+
     // region back navigation
 
     private fun registerBackCallback() {

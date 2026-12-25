@@ -40,6 +40,9 @@ class WebController(
         fun onRendererGone()
         fun onOfflineChanged(offline: Boolean)
         fun onPageLoaded()
+
+        /** The page's own surface colours, so the header can match them. */
+        fun onSurfaceColor(body: String?, root: String?)
     }
 
     var webView: WebView? = null
@@ -308,6 +311,7 @@ class WebController(
                 val textLength = json?.optInt("n", -1) ?: -1
                 val probeError = json?.optString("e").orEmpty()
                 val href = json?.optString("u").orEmpty().ifEmpty { currentUrl.orEmpty() }
+                listener.onSurfaceColor(json?.optString("bg"), json?.optString("hb"))
                 AppStatus.webFinalUrl = href
                 AppStatus.webTitle = title
                 AppStatus.webTextLength = textLength
@@ -409,7 +413,9 @@ class WebController(
             "(function(){try{" +
                 "var b=document.body;" +
                 "var text=b?(b.innerText||b.textContent||''):null;" +
-                "return {t:document.title||'',n:text===null?-1:text.length,u:location.href,e:''};" +
+                "function g(el){return el?getComputedStyle(el).backgroundColor:'';}" +
+                "return {t:document.title||'',n:text===null?-1:text.length,u:location.href," +
+                "bg:g(b),hb:g(document.documentElement),e:''};" +
                 "}catch(e){return {t:document.title||'',n:-1,u:location.href," +
                 "e:String(e&&e.message||e)};}})()"
     }

@@ -51,6 +51,7 @@ copy it into the repo or into command output. CI receives it through repository 
 | `WebController.kt` | WebView setup (cache mode, renderer priority, debugging off in release), cookie persistence, dark mode, error/reload state |
 | `PullToRefreshLayout.kt` | dependency-free pull-to-refresh: drags the WebView down only when the page proved it is at the top |
 | `PullDecision.kt` | pure intercept/refresh rules, unit tested; `ScrollProbe` is the page's answer |
+| `SurfacePalette.kt` | CSS colour parsing plus WCAG luminance/contrast; picks the header colour and its text colour, unit tested |
 | `NetworkWatcher.kt` | `registerDefaultNetworkCallback` wrapper |
 | `RetryGate.kt` | one automatic reload per error episode |
 | `Preconnect.kt` | background DNS/TLS warm-up for the web app |

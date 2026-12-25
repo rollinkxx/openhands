@@ -18,6 +18,7 @@ through GitHub, Bitbucket or GitLab. The app stores no credentials of its own.
 | Refresh | Pull down at the top of the page, the toolbar button, or the offline panel's retry. Pulling inside a scrolled conversation scrolls it instead of refreshing. |
 | Network | A transport error shows a retry panel; when the network returns the page reloads once. |
 | Links | Only `https` on `all-hands.dev` (plus the OAuth providers) stays in the WebView; other links open in the browser. |
+| Header | Takes the colour of the page surface, so the app and the site look like one app. Text is white or black, whichever clears 4.5:1 against that colour. |
 
 ## Build locally
 
