@@ -28,6 +28,9 @@ adb install -r "$DEBUG_APK"
 adb install -r "$TEST_APK"
 
 adb shell am force-stop "$PKG"
+# The runner boots with animations off; the header marquee needs them on to be photographed.
+log "enabling animations for the marquee frame"
+adb shell settings put global animator_duration_scale 1
 log "running ScreenshotTest"
 set +e
 adb shell am instrument -w \
@@ -43,7 +46,9 @@ if [ "$instrument_rc" -ne 0 ] || ! tr -d '\r' <instrument.txt | grep -qE '^OK \(
     fail "ScreenshotTest did not report OK (am instrument exit $instrument_rc)"
 fi
 
-for name in splash web offline header-dark header-light header-title; do
+adb shell settings put global animator_duration_scale 0
+
+for name in splash web offline header-dark header-light header-title header-marquee; do
     if adb shell "run-as $PKG ls files/screenshots/$name.png" >/dev/null 2>&1; then
         adb exec-out "run-as $PKG cat files/screenshots/$name.png" >"$OUT_DIR/$name.png"
         log "pulled $OUT_DIR/$name.png ($(stat -c %s "$OUT_DIR/$name.png") bytes)"
@@ -76,7 +81,7 @@ cat web-diagnostics.txt
 
 # ScreenshotTest already rejects uniform frames; here only presence and a sane size are checked.
 # The fixture pages are gated too: a missing header shot means the header never settled.
-for name in splash offline header-dark header-light header-title; do
+for name in splash offline header-dark header-light header-title header-marquee; do
     [ -s "$OUT_DIR/$name.png" ] || fail "screenshot $name.png was not captured"
     size=$(stat -c %s "$OUT_DIR/$name.png")
     [ "$size" -ge 2000 ] || fail "screenshot $name.png is too small ($size bytes)"

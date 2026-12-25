@@ -153,7 +153,24 @@ class ScreenshotTest {
         )
     }
 
-    private fun captureHeader(name: String, page: String, expectedHeader: String? = null) {
+    /** The title must scroll when it does not fit; this frame is the evidence. */
+    @Test
+    fun headerMarquee() {
+        val title = "Perbaiki pemilih berkas yang mengembalikan banyak berkas sekaligus"
+        captureHeader(
+            "header-marquee",
+            FakeServer.conversationPage(title = title, text = "Tampilan percakapan"),
+            expectedHeader = ConversationTitle.truncate(title),
+            requireMarquee = true,
+        )
+    }
+
+    private fun captureHeader(
+        name: String,
+        page: String,
+        expectedHeader: String? = null,
+        requireMarquee: Boolean = false,
+    ) {
         val fake = FakeServer().also {
             it.pageHtml = page
             it.start()
@@ -179,6 +196,18 @@ class ScreenshotTest {
                     scenario.headerText() == expectedHeader
                 }
                 Log.i("OpenHandsWebDiag", "header title shown='${scenario.headerText()}'")
+            }
+            if (requireMarquee) {
+                scenario.awaitCondition("the title is not set up to marquee") {
+                    var marquee = false
+                    scenario.onActivity { activity ->
+                        val view = activity.findViewById<TextView>(R.id.toolbarTitle)
+                        marquee = view.ellipsize == android.text.TextUtils.TruncateAt.MARQUEE &&
+                            view.isSelected
+                    }
+                    marquee
+                }
+                Log.i("OpenHandsWebDiag", "header marquee frame captured")
             }
             scenario.awaitDeferredFrame()
             Screenshots.capture(name)
