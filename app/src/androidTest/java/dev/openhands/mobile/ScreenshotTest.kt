@@ -84,8 +84,11 @@ class ScreenshotTest {
                     "title=${AppStatus.webTitle} textLength=${AppStatus.webTextLength} " +
                     AppStatus.describe(),
             )
-            scenario.awaitDeferredFrame()
+            // The single page app paints its shell before its content, so give it a moment to
+            // settle instead of capturing the first frame that has text in the DOM.
+            Thread.sleep(SETTLE_MS)
             scenario.onActivity { it.controller.probeCurrentPage() }
+            scenario.awaitDeferredFrame()
             if (!Screenshots.captureFrame("web", allowUniformWithContent = true)) {
                 Log.w(
                     "OpenHandsWebDiag",
@@ -180,5 +183,6 @@ class ScreenshotTest {
         const val REAL_SITE = "https://app.all-hands.dev"
         const val POLL_INTERVAL_MS = 100L
         const val PROBE_INTERVAL_MS = 500L
+        const val SETTLE_MS = 3_000L
     }
 }

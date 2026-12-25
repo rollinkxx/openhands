@@ -45,6 +45,21 @@ for name in splash web offline; do
 done
 adb shell "run-as $PKG rm -rf files/screenshots" >/dev/null 2>&1 || true
 
+# Independent capture straight from the framebuffer: if the in-process screenshot and this one
+# disagree, the difference is in the capture path, not in the page.
+capture_web_framebuffer() {
+    adb shell am force-stop "$PKG"
+    adb shell am start -n "$PKG/.MainActivity" >/dev/null
+    sleep 15
+    adb exec-out screencap -p >"$OUT_DIR/web-framebuffer.png" || true
+    if [ -s "$OUT_DIR/web-framebuffer.png" ]; then
+        log "web framebuffer: $(stat -c %s "$OUT_DIR/web-framebuffer.png") bytes"
+    else
+        log "FINDING: framebuffer capture produced no file"
+    fi
+}
+capture_web_framebuffer
+
 # What the page actually contained, and what the renderer complained about.
 adb logcat -d -s OpenHandsWebDiag:V >web-diagnostics.txt || true
 adb logcat -d \
