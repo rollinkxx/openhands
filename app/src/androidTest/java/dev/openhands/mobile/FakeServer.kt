@@ -169,9 +169,16 @@ class FakeServer : Closeable {
          */
         fun conversationPage(title: String?, text: String): String =
             "<!doctype html><html><head><title>Percakapan</title><style>" +
-                "body{margin:0;font:16px/1.5 sans-serif;background:#f5f5f5;color:#111}" +
-                "</style></head><body><h1 data-testid=\"conversation-name-title\"" +
-                (if (title != null) " title=\"$title\"" else "") + ">$text</h1></body></html>"
+                "body{margin:0;background:#f5f5f5;color:#111;font:16px/1.5 sans-serif}" +
+                "main{padding:16px}h1{font-size:20px;margin:0 0 12px}p{margin:0 0 12px}" +
+                ".card{background:#fff;border:1px solid #d0d0d0;border-radius:12px;" +
+                "padding:12px;margin-bottom:12px}" +
+                "</style></head><body><main><h1 data-testid=\"conversation-name-title\"" +
+                (if (title != null) " title=\"$title\"" else "") + ">$text</h1>" +
+                "<p>Pesan pertama dari pengguna.</p>" +
+                "<div class=\"card\">Balasan asisten dengan latar kartu.</div>" +
+                "<div class=\"card\">Balasan kedua yang lebih panjang, supaya kartu " +
+                "menutupi lebih banyak tinggi layar.</div></main></body></html>"
 
         const val DEFAULT_PAGE =
             "<!doctype html><html><head><title>Uji</title></head>" +
