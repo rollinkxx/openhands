@@ -156,7 +156,7 @@ class FileChooserPickerTest {
         } catch (t: Throwable) {
             "dump failed: $t"
         }
-        Log.i(TAG, "hierarchy $tag: ${dump.replace("\n", " | ").take(4000)}")
+        Log.i(TAG, "hierarchy $tag: ${dump.replace("\n", " | ").take(12000)}")
     }
 
     private fun selectImage(name: String) {
@@ -185,9 +185,28 @@ class FileChooserPickerTest {
     }
 
     private fun confirmSelection() {
-        if (!clickAny("Add", "Done", "Open", "Select", "Tambahkan", "Selesai", "Buka", "Pilih")) {
-            dumpHierarchy("no-confirm-button")
-            fail("no confirm button in the picker; screen: ${device.currentPackageName}")
+        logClickableNodes("before-confirm")
+        if (clickAny("Add", "Done", "Open", "Select", "Tambahkan", "Selesai", "Buka", "Pilih")) return
+        val byId = device.findObjects(By.clickable(true)).firstOrNull {
+            val id = it.resourceName.orEmpty()
+            id.contains("confirm") || id.contains("done") || id.contains("add") || id.contains("action")
+        }
+        if (byId != null) {
+            Log.i(TAG, "clicking by id ${byId.resourceName}")
+            byId.click()
+            return
+        }
+        dumpHierarchy("no-confirm-button")
+        fail("no confirm button in the picker; screen: ${device.currentPackageName}")
+    }
+
+    private fun logClickableNodes(tag: String) {
+        device.findObjects(By.clickable(true)).forEach {
+            Log.i(
+                TAG,
+                "$tag clickable text='${it.text}' desc='${it.contentDescription}' " +
+                    "res='${it.resourceName}' bounds=${it.visibleBounds}",
+            )
         }
     }
 
