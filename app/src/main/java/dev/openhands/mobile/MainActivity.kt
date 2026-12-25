@@ -7,6 +7,8 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
+import android.text.TextUtils
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.webkit.CookieManager
@@ -29,6 +31,7 @@ class MainActivity : Activity(), WebController.Listener {
     private var networkWatcher: NetworkWatcher? = null
 
     private var screen = AppScreen.SPLASH
+    private var shownTitle: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,6 +74,8 @@ class MainActivity : Activity(), WebController.Listener {
     override fun onResume() {
         super.onResume()
         controller.setVisible(true)
+        // The animation setting can change while the app is in the background.
+        applyTitleMotion()
     }
 
     override fun onPause() {
@@ -247,8 +252,28 @@ class MainActivity : Activity(), WebController.Listener {
      */
     override fun onConversationTitle(raw: String?) {
         val title = ConversationTitle.display(raw, getString(R.string.app_name))
-        binding.toolbarTitle.text = ConversationTitle.truncate(title)
+        val shown = ConversationTitle.truncate(title)
+        // Setting the same text again restarts the marquee, so an unchanged title is left alone.
+        if (shown == shownTitle) return
+        shownTitle = shown
+        binding.toolbarTitle.text = shown
         binding.toolbarTitle.contentDescription = title
+        applyTitleMotion()
+    }
+
+    /**
+     * A marquee only runs on a selected view, and only when the system allows animation: a user who
+     * turned animations off gets a plain ellipsis instead of a title that keeps moving.
+     */
+    private fun applyTitleMotion() {
+        val animate = Settings.Global.getFloat(
+            contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) != 0f
+        binding.toolbarTitle.ellipsize =
+            if (animate) TextUtils.TruncateAt.MARQUEE else TextUtils.TruncateAt.END
+        binding.toolbarTitle.isSelected = animate
     }
 
     // endregion
