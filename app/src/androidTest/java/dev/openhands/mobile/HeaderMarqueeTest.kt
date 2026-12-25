@@ -7,6 +7,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.text.TextUtils
 import android.util.Log
+import android.view.View
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -15,7 +16,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -25,6 +25,11 @@ import org.junit.runner.RunWith
 /**
  * The header title scrolls when it does not fit, and stays still for a user who turned animations
  * off. The emulator runs with animations disabled, so each test sets the scale it needs.
+ *
+ * A marquee layout is built with a very wide width, so `Layout.getEllipsisCount` is always 0 and
+ * `View.getScrollX` never moves: TextView scrolls by translating the canvas. The overflow is
+ * therefore asserted the way TextView itself decides it (`getLineWidth(0)` against the view width),
+ * and the motion is proven by comparing the pixels of the title area between frames.
  */
 @RunWith(AndroidJUnit4::class)
 class HeaderMarqueeTest {
@@ -50,13 +55,13 @@ class HeaderMarqueeTest {
     fun longTitleIsSetUpToMarquee() {
         setAnimations(enabled = true)
         launch(LONG_TITLE).use { scenario ->
-            awaitHeader(scenario, ConversationTitle.truncate(LONG_TITLE))
+            scenario.awaitTitleLaidOut()
             val state = scenario.titleState()
             Log.i(TAG, "marquee state: $state")
             assertEquals(TextUtils.TruncateAt.MARQUEE, state.ellipsize)
             assertEquals(-1, state.repeatLimit)
             assertTrue("the title view must be selected for the marquee to run", state.selected)
-            assertTrue("the title must overflow its view: $state", state.ellipsisCount > 0)
+            assertTrue("the title must be wider than its view: $state", state.overflows)
         }
     }
 
@@ -64,22 +69,17 @@ class HeaderMarqueeTest {
     fun titleActuallyScrolls() {
         setAnimations(enabled = true)
         launch(LONG_TITLE).use { scenario ->
-            awaitHeader(scenario, ConversationTitle.truncate(LONG_TITLE))
-            val firstScroll = scenario.scrollX()
-            val firstPixels = scenario.titlePixels()
-            Thread.sleep(SAMPLE_GAP_MS)
-            val secondScroll = scenario.scrollX()
-            val secondPixels = scenario.titlePixels()
-            Log.i(
-                TAG,
-                "scrollX samples: $firstScroll -> $secondScroll; " +
-                    "title pixels changed=${!firstPixels.contentEquals(secondPixels)}",
-            )
-            assertNotEquals("the title did not move", firstScroll, secondScroll)
-            assertFalse(
-                "the title area did not change between two frames",
-                firstPixels.contentEquals(secondPixels),
-            )
+            scenario.awaitTitleLaidOut()
+            val scrolls = ArrayList<Int>()
+            val frames = ArrayList<IntArray>()
+            repeat(SAMPLE_COUNT) { index ->
+                scrolls += scenario.scrollX()
+                frames += scenario.titlePixels()
+                if (index < SAMPLE_COUNT - 1) Thread.sleep(SAMPLE_GAP_MS)
+            }
+            val moved = frames.indices.any { !frames[it].contentEquals(frames[0]) }
+            Log.i(TAG, "scrollX samples: $scrolls; title pixels moved=$moved")
+            assertTrue("the title area never changed between frames", moved)
         }
     }
 
@@ -87,14 +87,19 @@ class HeaderMarqueeTest {
     fun animationsOffKeepsTheTitleStill() {
         setAnimations(enabled = false)
         launch(LONG_TITLE).use { scenario ->
-            awaitHeader(scenario, ConversationTitle.truncate(LONG_TITLE))
+            scenario.awaitTitleLaidOut()
             val state = scenario.titleState()
             Log.i(TAG, "animations off state: $state")
             assertEquals(TextUtils.TruncateAt.END, state.ellipsize)
             assertFalse("a still title must not be selected", state.selected)
             val firstScroll = scenario.scrollX()
+            val firstPixels = scenario.titlePixels()
             Thread.sleep(SAMPLE_GAP_MS)
             assertEquals("the title moved with animations off", firstScroll, scenario.scrollX())
+            assertTrue(
+                "the title area changed with animations off",
+                firstPixels.contentEquals(scenario.titlePixels()),
+            )
         }
     }
 
@@ -110,7 +115,28 @@ class HeaderMarqueeTest {
         }
         val scenario = ActivityScenario.launch<MainActivity>(intent)
         awaitCondition("fixture page was not loaded") { AppStatus.web == WebStatus.Loaded }
+        awaitCondition("header never showed the conversation name") {
+            var text = ""
+            scenario.onActivity { text = it.findViewById<TextView>(R.id.toolbarTitle).text.toString() }
+            text == ConversationTitle.truncate(title)
+        }
         return scenario
+    }
+
+    /** Waits for the bar to be visible and the title width to stop changing. */
+    private fun ActivityScenario<MainActivity>.awaitTitleLaidOut() {
+        var previousWidth = -1
+        awaitCondition("the title view was never laid out") {
+            var width = 0
+            var visible = false
+            onActivity { activity ->
+                width = activity.findViewById<TextView>(R.id.toolbarTitle).width
+                visible = activity.findViewById<View>(R.id.topBar).visibility == View.VISIBLE
+            }
+            val settled = visible && width > 0 && width == previousWidth
+            previousWidth = width
+            settled
+        }
     }
 
     private data class TitleState(
@@ -119,23 +145,27 @@ class HeaderMarqueeTest {
         val repeatLimit: Int,
         val selected: Boolean,
         val ellipsisCount: Int,
-        val layoutWidth: Int,
+        val lineWidth: Float,
         val viewWidth: Int,
         val scrollX: Int,
-    )
+    ) {
+        /** The same comparison TextView uses to decide whether a marquee can run. */
+        val overflows: Boolean get() = lineWidth > viewWidth
+    }
 
     private fun ActivityScenario<MainActivity>.titleState(): TitleState {
         var state: TitleState? = null
         onActivity { activity ->
             val view = activity.findViewById<TextView>(R.id.toolbarTitle)
+            val layout = view.layout
             state = TitleState(
                 text = view.text.toString(),
                 ellipsize = view.ellipsize,
                 repeatLimit = view.marqueeRepeatLimit,
                 selected = view.isSelected,
-                ellipsisCount = view.layout?.getEllipsisCount(0) ?: -1,
-                layoutWidth = view.layout?.width ?: -1,
-                viewWidth = view.width,
+                ellipsisCount = layout?.getEllipsisCount(0) ?: -1,
+                lineWidth = layout?.getLineWidth(0) ?: -1f,
+                viewWidth = view.width - view.compoundPaddingLeft - view.compoundPaddingRight,
                 scrollX = view.scrollX,
             )
         }
@@ -173,14 +203,6 @@ class HeaderMarqueeTest {
         return pixels.toIntArray()
     }
 
-    private fun awaitHeader(scenario: ActivityScenario<MainActivity>, expected: String) {
-        awaitCondition("header never showed '$expected'") {
-            var text = ""
-            scenario.onActivity { text = it.findViewById<TextView>(R.id.toolbarTitle).text.toString() }
-            text == expected
-        }
-    }
-
     private fun setAnimations(enabled: Boolean) {
         shell("settings put global animator_duration_scale ${if (enabled) 1 else 0}")
     }
@@ -205,6 +227,7 @@ class HeaderMarqueeTest {
     private companion object {
         const val TAG = "OpenHandsWebDiag"
         const val SAMPLE_GAP_MS = 600L
+        const val SAMPLE_COUNT = 3
         const val LONG_TITLE = "Perbaiki pemilih berkas yang mengembalikan banyak berkas sekaligus"
     }
 }
