@@ -2,7 +2,8 @@ package dev.openhands.mobile
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Rect
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.text.TextUtils
@@ -29,7 +30,7 @@ import org.junit.runner.RunWith
  * A marquee layout is built with a very wide width, so `Layout.getEllipsisCount` is always 0 and
  * `View.getScrollX` never moves: TextView scrolls by translating the canvas. The overflow is
  * therefore asserted the way TextView itself decides it (`getLineWidth(0)` against the view width),
- * and the motion is proven by comparing the pixels of the title area between frames.
+ * and the motion is proven by drawing the title view into a bitmap twice and comparing the pixels.
  */
 @RunWith(AndroidJUnit4::class)
 class HeaderMarqueeTest {
@@ -71,15 +72,15 @@ class HeaderMarqueeTest {
         launch(LONG_TITLE).use { scenario ->
             scenario.awaitTitleLaidOut()
             val scrolls = ArrayList<Int>()
-            val frames = ArrayList<IntArray>()
+            val frames = ArrayList<Bitmap>()
             repeat(SAMPLE_COUNT) { index ->
                 scrolls += scenario.scrollX()
-                frames += scenario.titlePixels()
+                frames += scenario.titleBitmap()
                 if (index < SAMPLE_COUNT - 1) Thread.sleep(SAMPLE_GAP_MS)
             }
-            val moved = frames.indices.any { !frames[it].contentEquals(frames[0]) }
-            Log.i(TAG, "scrollX samples: $scrolls; title pixels moved=$moved")
-            assertTrue("the title area never changed between frames", moved)
+            val moved = frames.indices.any { !frames[it].sameAs(frames[0]) }
+            Log.i(TAG, "scrollX samples: $scrolls; title bitmaps moved=$moved")
+            assertTrue("the title never moved between frames", moved)
         }
     }
 
@@ -93,12 +94,12 @@ class HeaderMarqueeTest {
             assertEquals(TextUtils.TruncateAt.END, state.ellipsize)
             assertFalse("a still title must not be selected", state.selected)
             val firstScroll = scenario.scrollX()
-            val firstPixels = scenario.titlePixels()
+            val firstFrame = scenario.titleBitmap()
             Thread.sleep(SAMPLE_GAP_MS)
             assertEquals("the title moved with animations off", firstScroll, scenario.scrollX())
             assertTrue(
-                "the title area changed with animations off",
-                firstPixels.contentEquals(scenario.titlePixels()),
+                "the title changed with animations off",
+                firstFrame.sameAs(scenario.titleBitmap()),
             )
         }
     }
@@ -123,17 +124,19 @@ class HeaderMarqueeTest {
         return scenario
     }
 
-    /** Waits for the bar to be visible and the title width to stop changing. */
+    /** Waits for the title to be attached, shown, laid out, and for its width to stop changing. */
     private fun ActivityScenario<MainActivity>.awaitTitleLaidOut() {
         var previousWidth = -1
         awaitCondition("the title view was never laid out") {
             var width = 0
-            var visible = false
+            var ready = false
             onActivity { activity ->
-                width = activity.findViewById<TextView>(R.id.toolbarTitle).width
-                visible = activity.findViewById<View>(R.id.topBar).visibility == View.VISIBLE
+                val view = activity.findViewById<TextView>(R.id.toolbarTitle)
+                width = view.width
+                ready = view.isAttachedToWindow && view.isShown && view.layout != null &&
+                    activity.findViewById<View>(R.id.topBar).visibility == View.VISIBLE
             }
-            val settled = visible && width > 0 && width == previousWidth
+            val settled = ready && width > 0 && width == previousWidth
             previousWidth = width
             settled
         }
@@ -178,29 +181,18 @@ class HeaderMarqueeTest {
         return value
     }
 
-    /** Pixels of the title view, so a moving title can be told from a still one. */
-    private fun ActivityScenario<MainActivity>.titlePixels(): IntArray {
-        var bounds = Rect()
+    /** The title view drawn into a bitmap, so a moving title can be told from a still one. */
+    private fun ActivityScenario<MainActivity>.titleBitmap(): Bitmap {
+        var bitmap: Bitmap? = null
         onActivity { activity ->
             val view = activity.findViewById<TextView>(R.id.toolbarTitle)
-            val location = IntArray(2)
-            view.getLocationOnScreen(location)
-            bounds = Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
-        }
-        val shot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
-            ?: return IntArray(0)
-        val pixels = ArrayList<Int>()
-        var y = bounds.top
-        while (y < bounds.bottom) {
-            var x = bounds.left
-            while (x < bounds.right) {
-                pixels.add(shot.getPixel(x, y))
-                x += 3
+            if (view.width > 0 && view.height > 0) {
+                val frame = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                view.draw(Canvas(frame))
+                bitmap = frame
             }
-            y += 2
         }
-        shot.recycle()
-        return pixels.toIntArray()
+        return bitmap ?: error("the title view has no size to draw")
     }
 
     private fun setAnimations(enabled: Boolean) {
