@@ -6,33 +6,24 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.webkit.CookieManager
-import android.widget.EditText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
-import androidx.test.espresso.Espresso.onView
-import androidx.test.espresso.assertion.ViewAssertions.matches
-import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
-import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Captures layout screenshots for review. Run with
+ * Captures the three screens the release notes need: `splash.png`, `web.png` (real site, not
+ * signed in) and `offline.png`. Run with
  * `am instrument -w -e screenshots true -e class dev.openhands.mobile.ScreenshotTest ...`.
- *
- * Name scheme: `login.png` documents the app chrome, `web.png` is only written for the real site
- * once its frame settles, and anything produced against FakeServer is prefixed `fixture_`.
  */
 @RunWith(AndroidJUnit4::class)
 @ScreenshotOnly
@@ -43,37 +34,37 @@ class ScreenshotTest {
 
     @Before
     fun setUp() {
-        clearAuth()
+        clearCookies()
         AppStatus.reset()
     }
 
     @After
     fun tearDown() {
         server?.close()
-        clearAuth()
+        clearCookies()
         AppStatus.reset()
     }
 
+    /**
+     * The splash is only ~650 ms, so the test asks for a longer hold through the debug-only
+     * `debug_splash_ms` extra and captures the first frame after launch without waiting for any
+     * state. Only "the frame is not uniform" is asserted.
+     */
     @Test
-    fun loginAndRealSite() {
-        val tokenFile = File(context.filesDir, TOKEN_FILE)
-        val token = tokenFile.takeIf { it.isFile }?.readText()?.trim()
-        assumeTrue("token file $TOKEN_FILE is missing", !token.isNullOrEmpty())
+    fun splash() {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            putExtra(AppConfig.EXTRA_SPLASH_MS, 6_000)
+        }
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            scenario.awaitDeferredFrame()
+            Screenshots.capture("splash")
+        }
+    }
 
+    @Test
+    fun realSiteSignedOut() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.awaitCondition("login screen was not reached") { AppStatus.screen == AppScreen.LOGIN }
-            onView(withId(R.id.tokenInput)).check(matches(isDisplayed()))
-            onView(withId(R.id.loginButton)).check(matches(isDisplayed()))
-            Screenshots.capture("login")
-
-            scenario.onActivity { activity ->
-                activity.findViewById<EditText>(R.id.tokenInput).setText(token)
-                activity.findViewById<View>(R.id.loginButton).performClick()
-            }
-            scenario.awaitCondition("token was not accepted", timeoutMs = 60_000L) {
-                AppStatus.auth == AuthStatus.Accepted
-            }
-            scenario.awaitCondition("web screen was not reached", timeoutMs = 60_000L) {
+            scenario.awaitCondition("web screen was not reached", timeoutMs = 30_000L) {
                 AppStatus.screen == AppScreen.WEB
             }
             scenario.awaitCondition("real site did not finish loading", timeoutMs = 90_000L) {
@@ -89,10 +80,15 @@ class ScreenshotTest {
             val textAppeared = scenario.waitForPageText(timeoutMs = 20_000L)
             Log.i(
                 "OpenHandsWebDiag",
-                "real site diagnostics: textAppeared=$textAppeared ${AppStatus.describe()}",
+                "real site diagnostics: textAppeared=$textAppeared " +
+                    "title=${AppStatus.webTitle} textLength=${AppStatus.webTextLength} " +
+                    AppStatus.describe(),
             )
-            scenario.awaitDeferredFrame()
+            // The single page app paints its shell before its content, so give it a moment to
+            // settle instead of capturing the first frame that has text in the DOM.
+            Thread.sleep(SETTLE_MS)
             scenario.onActivity { it.controller.probeCurrentPage() }
+            scenario.awaitDeferredFrame()
             if (!Screenshots.captureFrame("web", allowUniformWithContent = true)) {
                 Log.w(
                     "OpenHandsWebDiag",
@@ -103,7 +99,7 @@ class ScreenshotTest {
     }
 
     @Test
-    fun fixtureWebAndOfflinePanel() {
+    fun offlinePanel() {
         val fake = FakeServer().also { it.start() }
         server = fake
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -111,19 +107,12 @@ class ScreenshotTest {
             putExtra(AppConfig.EXTRA_WEB_URL, fake.baseUrl + "/")
         }
         ActivityScenario.launch<MainActivity>(intent).use { scenario ->
-            scenario.awaitCondition("login screen was not reached") { AppStatus.screen == AppScreen.LOGIN }
-            scenario.onActivity { activity ->
-                activity.findViewById<EditText>(R.id.tokenInput).setText(FIXTURE_TOKEN)
-                activity.findViewById<View>(R.id.loginButton).performClick()
-            }
             scenario.awaitCondition("web screen was not reached") { AppStatus.screen == AppScreen.WEB }
             scenario.awaitCondition("fixture page was not loaded") { AppStatus.web == WebStatus.Loaded }
             scenario.awaitCondition("fixture page title was not probed") {
-                AppStatus.webTitle.isNullOrEmpty().not()
+                !AppStatus.webTitle.isNullOrEmpty()
             }
             assertEquals("Uji", AppStatus.webTitle)
-            scenario.awaitDeferredFrame()
-            Screenshots.capture("fixture_web")
 
             fake.close()
             scenario.onActivity { it.findViewById<View>(R.id.toolbarReload).performClick() }
@@ -139,8 +128,7 @@ class ScreenshotTest {
         }
     }
 
-    private fun clearAuth() {
-        context.getSharedPreferences("openhands_auth", Context.MODE_PRIVATE).edit().clear().commit()
+    private fun clearCookies() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             CookieManager.getInstance().removeAllCookies(null)
         }
@@ -159,11 +147,15 @@ class ScreenshotTest {
                 onActivity { it.controller.probeCurrentPage() }
                 lastProbe = now
             }
-            if (AppStatus.webTextLength > 0) return true
+            if (hasContent()) return true
             Thread.sleep(POLL_INTERVAL_MS)
         }
-        return AppStatus.webTextLength > 0
+        return hasContent()
     }
+
+    /** A title alone proves the page rendered; `textLength == -1` is reported, not fatal. */
+    private fun hasContent(): Boolean =
+        !AppStatus.webTitle.isNullOrEmpty() || AppStatus.webTextLength > 0
 
     private fun ActivityScenario<MainActivity>.awaitDeferredFrame() {
         val drawn = CountDownLatch(1)
@@ -188,10 +180,9 @@ class ScreenshotTest {
     }
 
     private companion object {
-        const val TOKEN_FILE = "openhands_test_token"
         const val REAL_SITE = "https://app.all-hands.dev"
-        const val FIXTURE_TOKEN = "sk-oh-fixture-token"
         const val POLL_INTERVAL_MS = 100L
         const val PROBE_INTERVAL_MS = 500L
+        const val SETTLE_MS = 3_000L
     }
 }

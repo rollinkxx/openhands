@@ -5,12 +5,9 @@
     <color name="card_top">#FFFFFF</color>
     <color name="card_bottom">#EDF2FF</color>
     <color name="card_stroke">#553D5AFE</color>
-    <color name="input_bg">#F6F8FF</color>
-    <color name="input_stroke">#B7C4E4</color>
     <color name="accent">#3D5AFE</color>
     <color name="accent_2">#7C4DFF</color>
     <color name="on_accent">#FFFFFF</color>
-    <color name="error">#B3261E</color>
     <color name="ring_1">#1A3D5AFE</color>
     <color name="ring_2">#263D5AFE</color>
     <color name="ring_3">#337C4DFF</color>

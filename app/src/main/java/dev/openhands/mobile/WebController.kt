@@ -39,6 +39,7 @@ class WebController(
         fun onExternalUrl(url: String)
         fun onRendererGone()
         fun onOfflineChanged(offline: Boolean)
+        fun onPageLoaded()
     }
 
     var webView: WebView? = null
@@ -123,7 +124,14 @@ class WebController(
             setAcceptThirdPartyCookies(view, false)
         }
 
+        // Release builds must not expose the WebView to remote debugging.
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        // Keep the renderer alive while the app is visible; the site is a single page app and
+        // losing the renderer costs a full reload.
+        view.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+
         with(view.settings) {
+            cacheMode = WebSettings.LOAD_DEFAULT
             javaScriptEnabled = true
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
@@ -189,6 +197,7 @@ class WebController(
                 if (!errorThisLoad) {
                     AppStatus.web = WebStatus.Loaded
                     listener.onOfflineChanged(false)
+                    listener.onPageLoaded()
                 }
                 probePage(view, stage = "finished")
             }
@@ -297,16 +306,21 @@ class WebController(
                 }
                 val title = json?.optString("t").orEmpty()
                 val textLength = json?.optInt("n", -1) ?: -1
+                val probeError = json?.optString("e").orEmpty()
                 val href = json?.optString("u").orEmpty().ifEmpty { currentUrl.orEmpty() }
                 AppStatus.webFinalUrl = href
                 AppStatus.webTitle = title
                 AppStatus.webTextLength = textLength
                 Log.i(
                     "OpenHandsWebDiag",
-                    "stage=$stage url=$href title=$title textLength=$textLength raw=$raw",
+                    "stage=$stage url=$href title=$title textLength=$textLength " +
+                        "probeError=$probeError raw=$raw",
                 )
                 if (textLength < 0) {
-                    Log.w("OpenHandsWebDiag", "probe returned no body text stage=$stage raw=$raw")
+                    Log.w(
+                        "OpenHandsWebDiag",
+                        "probe returned no body text stage=$stage probeError=$probeError raw=$raw",
+                    )
                 }
             }
         }
@@ -330,10 +344,11 @@ class WebController(
         // Must return an object literal: a returned string is JSON-escaped by
         // evaluateJavascript and would not parse as JSON on the Kotlin side.
         const val PROBE_JS =
-            "(function(){try{return {" +
-                "t:document.title||''," +
-                "n:(document.body&&document.body.innerText)?document.body.innerText.length:-1," +
-                "u:location.href};" +
-                "}catch(e){return {t:'',n:-1,u:location.href};}})()"
+            "(function(){try{" +
+                "var b=document.body;" +
+                "var text=b?(b.innerText||b.textContent||''):null;" +
+                "return {t:document.title||'',n:text===null?-1:text.length,u:location.href,e:''};" +
+                "}catch(e){return {t:document.title||'',n:-1,u:location.href," +
+                "e:String(e&&e.message||e)};}})()"
     }
 }

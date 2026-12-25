@@ -3,7 +3,11 @@ name: Android CI
 on:
   push:
     branches:
-      - feat/android-mobile
+      - main
+      - feat/webview-only
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -58,6 +62,7 @@ jobs:
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          APK_SIZE_LIMIT: '61440'
         run: |
           set -eu
           APK=app/build/outputs/apk/release/app-release.apk
@@ -80,7 +85,13 @@ jobs:
             exit 1
           fi
           test ! -e app/build/outputs/apk/release/app-release-unsigned.apk
-          stat -c 'release apk: %s bytes' "$APK"
+          SIZE=$(stat -c %s "$APK")
+          echo "release apk: ${SIZE} bytes (limit ${APK_SIZE_LIMIT} bytes)"
+          if [ "$SIZE" -gt "$APK_SIZE_LIMIT" ]; then
+            echo "release APK is ${SIZE} bytes, over the ${APK_SIZE_LIMIT} byte budget" >&2
+            exit 1
+          fi
+          echo "release apk size gate passed: ${SIZE} <= ${APK_SIZE_LIMIT}"
 
       - name: Upload signed release APK
         uses: actions/upload-artifact@v4
@@ -139,7 +150,6 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           NETWORK_CONDITION: ${{ matrix.network }}
-          SUITE: deterministic
         with:
           api-level: ${{ matrix.api }}
           target: google_apis
@@ -159,10 +169,11 @@ jobs:
           path: |
             app/build/reports/androidTests/connected/
             app/build/outputs/androidTest-results/connected/
+            web-diag-${{ matrix.network }}.txt
           if-no-files-found: ignore
 
-  internet-suite:
-    name: Instrumentation with real token (API 36)
+  screenshots:
+    name: Layout screenshots (API 36)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -204,67 +215,8 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --console=plain
 
-      - name: Run real-network suite
+      - name: Capture screenshots and cold start
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          OPENHANDS_TEST_TOKEN: ${{ secrets.OPENHANDS_TEST_TOKEN }}
-          SUITE: internet
-          NETWORK_CONDITION: normal
-        with:
-          api-level: 36
-          target: google_apis
-          arch: x86_64
-          disable-animations: true
-          emulator-options: >-
-            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-            -camera-back none -camera-front none
-          script: ./scripts/run-instrumented-tests.sh
-
-      - name: Upload internet suite results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: instrumentation-internet-suite
-          path: |
-            app/build/reports/androidTests/connected/
-            app/build/outputs/androidTest-results/connected/
-            cold-start.txt
-            startup-splits.txt
-            cold-start-release.txt
-            startup-splits-release.txt
-          if-no-files-found: ignore
-
-  screenshots:
-    name: Layout screenshots (API 36)
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Enable KVM access
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      - name: Build app and test APKs
-        run: ./gradlew assembleDebug assembleDebugAndroidTest --console=plain
-
-      - name: Capture layout screenshots
-        uses: reactivecircus/android-emulator-runner@v2
-        env:
-          OPENHANDS_TEST_TOKEN: ${{ secrets.OPENHANDS_TEST_TOKEN }}
         with:
           api-level: 36
           target: google_apis
@@ -286,4 +238,6 @@ jobs:
             instrument.txt
             web-diagnostics.txt
             web-render-log.txt
+            cold-start-debug.txt
+            cold-start-release.txt
           if-no-files-found: warn

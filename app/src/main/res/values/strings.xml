@@ -2,21 +2,6 @@
 <resources>
     <string name="app_name">OpenHands Mobile</string>
     <string name="splash_tagline">Agen coding di saku Anda</string>
-    <string name="login_title">Masuk</string>
-    <string name="login_subtitle">Gunakan token API OpenHands untuk membuka ruang kerja Anda.</string>
-    <string name="token_hint">Token sk-oh-…</string>
-    <string name="token_show">Tampilkan token</string>
-    <string name="login_action">Masuk</string>
-    <string name="login_footer">Token disimpan terenkripsi di perangkat ini dan hanya dikirim ke app.all-hands.dev.</string>
-    <string name="error_token_empty">Token tidak boleh kosong.</string>
-    <string name="error_token_format">Token harus diawali dengan sk-oh-.</string>
-    <string name="error_token_invalid">Token tidak valid atau sudah dicabut (HTTP 401). Periksa kembali token Anda.</string>
-    <plurals name="error_too_many_attempts_plural">
-        <item quantity="other">Terlalu banyak percobaan. Coba lagi dalam %1$d detik.</item>
-    </plurals>
-    <string name="error_server">Server menolak permintaan (HTTP %1$d). Coba lagi nanti.</string>
-    <string name="error_network">Tidak dapat menghubungi server. Periksa koneksi internet Anda.</string>
-    <string name="error_session_expired">Sesi berakhir. Masukkan token kembali.</string>
     <string name="error_no_browser">Tidak ada aplikasi browser yang tersedia.</string>
     <string name="web_recovered">Halaman dimuat ulang setelah renderer berhenti.</string>
     <string name="choose_file">Pilih berkas</string>
@@ -24,5 +9,6 @@
     <string name="offline_body">Periksa koneksi internet Anda, lalu coba lagi.</string>
     <string name="offline_retry">Coba lagi</string>
     <string name="toolbar_reload">Muat ulang</string>
-    <string name="toolbar_logout">Keluar</string>
+    <string name="toolbar_sign_out">Keluar situs</string>
+    <string name="signed_out">Sesi situs dihapus. Memuat ulang…</string>
 </resources>

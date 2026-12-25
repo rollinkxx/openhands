@@ -2,9 +2,7 @@ package dev.openhands.mobile
 
 import android.content.Intent
 
-data class Endpoints(val apiBase: String, val webUrl: String) {
-    val meUrl: String get() = apiBase.trimEnd('/') + "/api/v1/users/me"
-}
+data class Endpoints(val apiBase: String, val webUrl: String)
 
 object AppConfig {
     const val ALLOWED_HOST_SUFFIX = "all-hands.dev"
@@ -13,6 +11,7 @@ object AppConfig {
 
     const val EXTRA_API_BASE = "debug_api_base"
     const val EXTRA_WEB_URL = "debug_web_url"
+    const val EXTRA_SPLASH_MS = "debug_splash_ms"
 
     /** Loopback endpoints are honoured only in debug builds so tests can run a fake server. */
     fun resolve(intent: Intent?): Endpoints {
@@ -24,6 +23,12 @@ object AppConfig {
             }
         }
         return Endpoints(OFFICIAL_API, OFFICIAL_WEB)
+    }
+
+    /** Debug-only splash hold, so a screenshot test can catch the splash frame. */
+    fun splashMillis(intent: Intent?): Long {
+        if (!BuildConfig.DEBUG) return 0L
+        return intent?.getIntExtra(EXTRA_SPLASH_MS, 0)?.toLong()?.coerceIn(0L, 10_000L) ?: 0L
     }
 
     private fun isLoopback(url: String) =
