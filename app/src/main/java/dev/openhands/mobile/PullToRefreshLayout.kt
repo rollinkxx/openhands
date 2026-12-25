@@ -80,8 +80,6 @@ class PullToRefreshLayout @JvmOverloads constructor(
             MotionEvent.ACTION_MOVE -> {
                 if (!canScrollUp() && event.y - startY > touchSlop) {
                     dragging = true
-                    // Keep the distance measured from the touch-down point, minus the slop.
-                    startY = event.y - touchSlop
                     return true
                 }
             }
@@ -92,7 +90,7 @@ class PullToRefreshLayout @JvmOverloads constructor(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
-                dragDistance = (event.y - startY).coerceIn(0f, maxDrag)
+                dragDistance = (event.y - startY - touchSlop).coerceIn(0f, maxDrag)
                 content()?.translationY = dragDistance * 0.45f
                 indicator.visibility = View.VISIBLE
                 indicator.alpha = (dragDistance / trigger).coerceIn(0f, 1f)

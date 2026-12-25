@@ -47,10 +47,13 @@ class ScreenshotTest {
 
     @Test
     fun splash() {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+        val intent = Intent(context, MainActivity::class.java).apply {
+            putExtra(AppConfig.EXTRA_SPLASH_MS, 6_000)
+        }
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
             scenario.awaitCondition("splash screen was not shown") { AppStatus.screen == AppScreen.SPLASH }
             scenario.awaitDeferredFrame()
-            Screenshots.captureNow("splash")
+            Screenshots.capture("splash")
         }
     }
 

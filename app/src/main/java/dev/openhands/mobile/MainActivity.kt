@@ -50,7 +50,8 @@ class MainActivity : Activity(), WebController.Listener {
         if (savedInstanceState?.getString(KEY_SCREEN) == AppScreen.WEB.name) {
             enterWeb(savedInstanceState)
         } else {
-            mainHandler.postDelayed({ if (screen == AppScreen.SPLASH) enterWeb(null) }, SPLASH_MIN_MS)
+            val hold = maxOf(SPLASH_MIN_MS, AppConfig.splashMillis(intent))
+            mainHandler.postDelayed({ if (screen == AppScreen.SPLASH) enterWeb(null) }, hold)
         }
         Startup.markFirstFrame()
         registerBackCallback()
