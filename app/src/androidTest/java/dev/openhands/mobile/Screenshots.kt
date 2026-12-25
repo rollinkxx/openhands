@@ -29,34 +29,51 @@ object Screenshots {
         if (!enabled) return false
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val deadline = SystemClock.uptimeMillis() + CAPTURE_TIMEOUT_MS
-        var withContent: Bitmap? = null
-        var uniformFallback: Bitmap? = null
+        var previousSignature: IntArray? = null
+        var stable: Bitmap? = null
+        var unstable: Bitmap? = null
+        var uniformWithText: Bitmap? = null
         while (SystemClock.uptimeMillis() < deadline) {
             val shot = instrumentation.uiAutomation.takeScreenshot()
             if (shot == null) {
                 Thread.sleep(POLL_INTERVAL_MS)
                 continue
             }
-            if (!isUniform(shot)) {
-                withContent = shot
+            val signature = sampleSignature(shot)
+            if (isUniform(shot)) {
+                // The page's own shell, kept only as a last resort and only with text behind it.
+                if (allowUniformWithContent && pageHasText()) {
+                    uniformWithText?.recycle()
+                    uniformWithText = shot
+                } else {
+                    shot.recycle()
+                }
+                previousSignature = null
+                Thread.sleep(POLL_INTERVAL_MS)
+                continue
+            }
+            if (previousSignature != null && previousSignature.contentEquals(signature)) {
+                stable = shot
                 break
             }
-            // Keep a uniform frame only as a last resort: it is the page's own shell, and the
-            // diagnostics are checked again below before it is allowed to stand as evidence.
-            if (allowUniformWithContent && pageHasText()) {
-                uniformFallback?.recycle()
-                uniformFallback = shot
-            } else {
-                shot.recycle()
-            }
+            // Still animating (a loading spinner, for example): keep the newest frame as evidence.
+            unstable?.recycle()
+            unstable = shot
+            previousSignature = signature
             Thread.sleep(POLL_INTERVAL_MS)
         }
-        val bitmap = withContent ?: uniformFallback
-        if (bitmap == null) return false
-        Log.i(
-            "OpenHandsWebDiag",
-            "capture $name kind=${if (withContent != null) "content" else "uniform-with-text"}",
-        )
+        // A stable frame is what a user sees once the page settles; anything else is reported.
+        val bitmap = stable ?: uniformWithText
+        if (bitmap == null) {
+            unstable?.recycle()
+            Log.w(
+                "OpenHandsWebDiag",
+                "capture $name found no settled frame (page text=${AppStatus.webTextLength})",
+            )
+            return false
+        }
+        if (stable == null) unstable?.recycle()
+        Log.i("OpenHandsWebDiag", "capture $name kind=${if (stable != null) "stable" else "uniform-with-text"}")
 
         val dir = File(instrumentation.targetContext.filesDir, DIR).apply { mkdirs() }
         FileOutputStream(File(dir, "$name.png")).use {
@@ -64,6 +81,22 @@ object Screenshots {
         }
         bitmap.recycle()
         return true
+    }
+
+    private fun sampleSignature(bitmap: Bitmap): IntArray {
+        val stepX = (bitmap.width / SAMPLE_COLUMNS).coerceAtLeast(1)
+        val stepY = (bitmap.height / SAMPLE_ROWS).coerceAtLeast(1)
+        val pixels = ArrayList<Int>(SAMPLE_COLUMNS * SAMPLE_ROWS)
+        var y = 0
+        while (y < bitmap.height) {
+            var x = 0
+            while (x < bitmap.width) {
+                pixels.add(bitmap.getPixel(x, y))
+                x += stepX
+            }
+            y += stepY
+        }
+        return pixels.toIntArray()
     }
 
     private fun pageHasText(): Boolean =
@@ -110,7 +143,7 @@ object Screenshots {
 
     const val DIR = "screenshots"
 
-    private const val CAPTURE_TIMEOUT_MS = 10_000L
+    private const val CAPTURE_TIMEOUT_MS = 20_000L
     private const val POLL_INTERVAL_MS = 150L
     private const val SAMPLE_COLUMNS = 40
     private const val SAMPLE_ROWS = 80

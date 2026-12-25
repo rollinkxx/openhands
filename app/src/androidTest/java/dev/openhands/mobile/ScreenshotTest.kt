@@ -31,8 +31,8 @@ import org.junit.runner.RunWith
  * Captures layout screenshots for review. Run with
  * `am instrument -w -e screenshots true -e class dev.openhands.mobile.ScreenshotTest ...`.
  *
- * Name scheme: `splash.png` and `login.png` document the app chrome, `web.png` is only written
- * for the real site, and anything produced against FakeServer is prefixed `fixture_`.
+ * Name scheme: `login.png` documents the app chrome, `web.png` is only written for the real site
+ * once its frame settles, and anything produced against FakeServer is prefixed `fixture_`.
  */
 @RunWith(AndroidJUnit4::class)
 @ScreenshotOnly
@@ -55,15 +55,12 @@ class ScreenshotTest {
     }
 
     @Test
-    fun splashLoginAndRealSite() {
+    fun loginAndRealSite() {
         val tokenFile = File(context.filesDir, TOKEN_FILE)
         val token = tokenFile.takeIf { it.isFile }?.readText()?.trim()
         assumeTrue("token file $TOKEN_FILE is missing", !token.isNullOrEmpty())
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            // The splash is gone after SPLASH_MIN_MS, so this must not wait for LOGIN first.
-            scenario.onActivity { Screenshots.capture("splash") }
-
             scenario.awaitCondition("login screen was not reached") { AppStatus.screen == AppScreen.LOGIN }
             onView(withId(R.id.tokenInput)).check(matches(isDisplayed()))
             onView(withId(R.id.loginButton)).check(matches(isDisplayed()))
