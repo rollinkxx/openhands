@@ -107,12 +107,16 @@ class WebController(
         val callback = fileChooserCallback ?: return true
         fileChooserCallback = null
         val uris = if (resultCode == Activity.RESULT_OK && data != null) {
-            data.clipData?.let { clip ->
+            val picked = data.clipData?.let { clip ->
                 Array(clip.itemCount) { clip.getItemAt(it).uri }
             } ?: listOfNotNull(data.data).toTypedArray()
+            val unique = ArrayList<Uri>(picked.size)
+            for (uri in picked) if (!unique.contains(uri)) unique.add(uri)
+            if (unique.isEmpty()) null else unique.toTypedArray()
         } else {
             null
         }
+        AppStatus.fileChooserUris = uris?.map { it.toString() }
         callback.onReceiveValue(uris)
         return true
     }
@@ -259,10 +263,9 @@ class WebController(
                 fileChooserCallback?.onReceiveValue(null)
                 fileChooserCallback = callback
                 return try {
-                    val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "*/*"
-                    }
+                    val intent = FileChooserIntents.intentFor(
+                        FileChooserIntents.build(params.mode, params.acceptTypes),
+                    )
                     activity.startActivityForResult(
                         Intent.createChooser(intent, activity.getString(R.string.choose_file)),
                         FILE_CHOOSER_REQUEST,

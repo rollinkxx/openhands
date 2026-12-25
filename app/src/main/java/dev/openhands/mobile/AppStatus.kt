@@ -38,6 +38,13 @@ object AppStatus {
     @Volatile
     var webTextLength: Int = -1
 
+    /**
+     * URIs handed to the WebView file chooser callback: null until the chooser answers, empty when
+     * it answered with null (the user cancelled), otherwise the picked URIs.
+     */
+    @Volatile
+    var fileChooserUris: List<String>? = null
+
     fun reset() {
         screen = AppScreen.SPLASH
         web = WebStatus.Idle
@@ -46,6 +53,7 @@ object AppStatus {
         webFinalUrl = null
         webTitle = null
         webTextLength = -1
+        fileChooserUris = null
     }
 
     fun describe(): String =
