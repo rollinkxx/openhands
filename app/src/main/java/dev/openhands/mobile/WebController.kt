@@ -77,7 +77,12 @@ class WebController(
 
     fun reload() {
         listener.onOfflineChanged(false)
-        webView?.reload()
+        val view = webView
+        if (view == null) {
+            create(null)
+        } else {
+            view.reload()
+        }
     }
 
     fun destroy() {

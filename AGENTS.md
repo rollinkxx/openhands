@@ -102,3 +102,11 @@ measurement (`am start -W` + `OpenHandsStartup` logcat splits).
   only when that load did not fail, because Chromium also finishes its own error page.
 - targetSdk 36 enforces edge-to-edge: `MainActivity.applyWindowInsets()` consumes system bar and
   IME insets, and the login card sits in a ScrollView so the button stays reachable.
+- `enterWeb()` creates the WebView whenever `controller.webView == null`, because the login path
+  (SPLASH to LOGIN to WEB) never passes through the splash branch that used to create it.
+- Cleartext http is debug-only: `app/src/debug/res/xml/network_security_config.xml` allows it for
+  127.0.0.1, ::1 and localhost, and `UrlPolicy` treats those hosts as INTERNAL only when
+  `BuildConfig.DEBUG`. The release manifest keeps `usesCleartextTraffic="false"`.
+- The real-token suite receives its token through `/data/user/0/dev.openhands.mobile/files/`
+  written by `run-as` from stdin; `run-as` does not always start in the app data directory, so the
+  script writes an absolute path.

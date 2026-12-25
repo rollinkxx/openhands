@@ -13,9 +13,16 @@ object UrlPolicy {
 
     private val oauthPathPrefixes = listOf("/login", "/session", "/oauth", "/signin", "/signup")
 
+    /**
+     * Loopback hosts used by the instrumented fake server. Plain http to them is only allowed in
+     * debug builds; release builds never permit any http navigation.
+     */
+    private val loopbackHosts = setOf("127.0.0.1", "::1", "[::1]", "localhost")
+
     fun decide(
         rawUrl: String?,
         allowedHostSuffix: String = AppConfig.ALLOWED_HOST_SUFFIX,
+        allowLoopbackHttp: Boolean = BuildConfig.DEBUG,
     ): NavDecision {
         val url = rawUrl?.trim().orEmpty()
         if (url.isEmpty()) return NavDecision.BLOCKED
@@ -33,8 +40,9 @@ object UrlPolicy {
                 host in identityHosts && isOauthPath(host, uri.path) -> NavDecision.INTERNAL
                 else -> NavDecision.EXTERNAL
             }
-            // Plain http would let the site be downgraded; hand it to the browser instead.
-            "http" -> NavDecision.BLOCKED
+            // Plain http would let the site be downgraded, so only the loopback fake server of
+            // debug builds may use it.
+            "http" -> if (allowLoopbackHttp && host in loopbackHosts) NavDecision.INTERNAL else NavDecision.BLOCKED
             else -> NavDecision.BLOCKED
         }
     }

@@ -12,6 +12,8 @@ NETWORK_CONDITION=${NETWORK_CONDITION:-normal}
 SUITE=${SUITE:-deterministic}
 TOKEN_STAGE=/data/local/tmp/openhands_test_token
 TOKEN_IN_APP=files/openhands_test_token
+# Absolute path: run-as may not start in the app data directory on newer platform builds.
+TOKEN_ABS=/data/user/0/$PKG/$TOKEN_IN_APP
 RESULTS_DIR=app/build/outputs/androidTest-results/connected
 
 log() { printf '==> %s\n' "$*"; }
@@ -61,11 +63,12 @@ stage_token() {
 
     # `adb shell` runs with cwd `/` as the shell uid and cannot write app-private paths, so the
     # app writes the file itself from stdin. The token never appears in argv.
-    adb shell "run-as $PKG sh -c 'cat > $TOKEN_IN_APP && chmod 600 $TOKEN_IN_APP'" <"$host_token"
-    adb shell "run-as $PKG ls -l $TOKEN_IN_APP"
+    log "run-as cwd: $(adb shell "run-as $PKG pwd" | tr -d '\r')"
+    adb shell "run-as $PKG sh -c 'cat > $TOKEN_ABS && chmod 600 $TOKEN_ABS'" <"$host_token"
+    adb shell "run-as $PKG ls -l $TOKEN_ABS"
 
     staged_size=$(adb shell "wc -c < $TOKEN_STAGE" | tr -d ' \r')
-    app_size=$(adb shell "run-as $PKG stat -c %s $TOKEN_IN_APP" | tr -d ' \r')
+    app_size=$(adb shell "run-as $PKG stat -c %s $TOKEN_ABS" | tr -d ' \r')
     [ "$staged_size" = "$app_size" ] || fail "token copy mismatch: staged=$staged_size app=$app_size"
 
     adb shell rm -f "$TOKEN_STAGE"
@@ -76,7 +79,7 @@ stage_token() {
 cleanup_token() {
     # Best effort: the app may already be uninstalled by the Gradle cleanup task.
     adb shell rm -f "$TOKEN_STAGE" >/dev/null 2>&1 || true
-    adb shell "run-as $PKG rm -f $TOKEN_IN_APP" >/dev/null 2>&1 || true
+    adb shell "run-as $PKG rm -f $TOKEN_ABS" >/dev/null 2>&1 || true
 }
 
 scan_for_token_leaks() {

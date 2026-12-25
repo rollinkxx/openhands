@@ -106,9 +106,9 @@ class MainActivity : Activity(), WebController.Listener {
     }
 
     private fun enterWeb(savedInstanceState: Bundle?) {
-        val wasSplash = screen == AppScreen.SPLASH
         showScreen(AppScreen.WEB)
-        if (wasSplash) controller.create(savedInstanceState)
+        // Also reached right after a successful login, where the splash path never ran.
+        if (controller.webView == null) controller.create(savedInstanceState)
         if (!silentCheckDone) {
             silentCheckDone = true
             tokenStore.load()?.let { silentValidate(it) }

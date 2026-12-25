@@ -61,4 +61,28 @@ class UrlPolicyTest {
     fun aboutBlankStaysInternal() {
         assertEquals(NavDecision.INTERNAL, UrlPolicy.decide("about:blank"))
     }
+
+    @Test
+    fun loopbackHttpIsOnlyAllowedWhenDebugAllowsIt() {
+        assertEquals(
+            NavDecision.INTERNAL,
+            UrlPolicy.decide("http://127.0.0.1:8080/", allowLoopbackHttp = true),
+        )
+        assertEquals(
+            NavDecision.INTERNAL,
+            UrlPolicy.decide("http://localhost:8080/", allowLoopbackHttp = true),
+        )
+        assertEquals(
+            NavDecision.BLOCKED,
+            UrlPolicy.decide("http://127.0.0.1:8080/", allowLoopbackHttp = false),
+        )
+        assertEquals(
+            NavDecision.BLOCKED,
+            UrlPolicy.decide("http://evil.example/", allowLoopbackHttp = true),
+        )
+        assertEquals(
+            NavDecision.BLOCKED,
+            UrlPolicy.decide("http://app.all-hands.dev/", allowLoopbackHttp = true),
+        )
+    }
 }
