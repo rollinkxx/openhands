@@ -95,6 +95,7 @@ class ScreenshotTest {
                 "real site diagnostics: textAppeared=$textAppeared ${AppStatus.describe()}",
             )
             scenario.awaitDeferredFrame()
+            scenario.onActivity { it.controller.probeCurrentPage() }
             if (!Screenshots.captureFrame("web", allowUniformWithContent = true)) {
                 Log.w(
                     "OpenHandsWebDiag",
@@ -154,8 +155,13 @@ class ScreenshotTest {
      */
     private fun ActivityScenario<MainActivity>.waitForPageText(timeoutMs: Long): Boolean {
         val deadline = SystemClock.uptimeMillis() + timeoutMs
+        var lastProbe = 0L
         while (SystemClock.uptimeMillis() < deadline) {
-            onActivity { it.controller.probeCurrentPage() }
+            val now = SystemClock.uptimeMillis()
+            if (now - lastProbe >= PROBE_INTERVAL_MS) {
+                onActivity { it.controller.probeCurrentPage() }
+                lastProbe = now
+            }
             if (AppStatus.webTextLength > 0) return true
             Thread.sleep(POLL_INTERVAL_MS)
         }
@@ -189,5 +195,6 @@ class ScreenshotTest {
         const val REAL_SITE = "https://app.all-hands.dev"
         const val FIXTURE_TOKEN = "sk-oh-fixture-token"
         const val POLL_INTERVAL_MS = 100L
+        const val PROBE_INTERVAL_MS = 500L
     }
 }

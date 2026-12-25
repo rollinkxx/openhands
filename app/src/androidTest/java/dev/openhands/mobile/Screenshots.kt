@@ -2,6 +2,7 @@ package dev.openhands.mobile
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.io.FileOutputStream
@@ -28,29 +29,40 @@ object Screenshots {
         if (!enabled) return false
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val deadline = SystemClock.uptimeMillis() + CAPTURE_TIMEOUT_MS
-        var bitmap: Bitmap? = null
+        var withContent: Bitmap? = null
+        var uniformFallback: Bitmap? = null
         while (SystemClock.uptimeMillis() < deadline) {
-            val shot = instrumentation.uiAutomation.takeScreenshot() ?: run {
+            val shot = instrumentation.uiAutomation.takeScreenshot()
+            if (shot == null) {
                 Thread.sleep(POLL_INTERVAL_MS)
                 continue
             }
             if (!isUniform(shot)) {
-                bitmap = shot
+                withContent = shot
                 break
             }
+            // Keep a uniform frame only as a last resort: it is the page's own shell, and the
+            // diagnostics are checked again below before it is allowed to stand as evidence.
             if (allowUniformWithContent && pageHasText()) {
-                bitmap = shot
-                break
+                uniformFallback?.recycle()
+                uniformFallback = shot
+            } else {
+                shot.recycle()
             }
-            shot.recycle()
             Thread.sleep(POLL_INTERVAL_MS)
         }
-        val finalBitmap = bitmap ?: return false
+        val bitmap = withContent ?: uniformFallback
+        if (bitmap == null) return false
+        Log.i(
+            "OpenHandsWebDiag",
+            "capture $name kind=${if (withContent != null) "content" else "uniform-with-text"}",
+        )
+
         val dir = File(instrumentation.targetContext.filesDir, DIR).apply { mkdirs() }
         FileOutputStream(File(dir, "$name.png")).use {
-            finalBitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
-        finalBitmap.recycle()
+        bitmap.recycle()
         return true
     }
 
