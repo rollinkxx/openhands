@@ -1,0 +1,220 @@
+name: Android CI
+
+on:
+  push:
+    branches:
+      - feat/android-mobile
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build, lint, unit test, signed release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -eu
+          if [ -z "${ANDROID_KEYSTORE_BASE64}" ]; then
+            echo "ANDROID_KEYSTORE_BASE64 secret is missing" >&2
+            exit 1
+          fi
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "$RUNNER_TEMP/release.p12"
+          ls -l "$RUNNER_TEMP/release.p12"
+
+      - name: Assemble debug, run unit tests and lint
+        run: ./gradlew assembleDebug testDebugUnitTest lint --console=plain
+
+      - name: Assemble signed release
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.p12
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --console=plain
+
+      - name: Verify release signature and certificate validity
+        run: |
+          set -eu
+          APK=app/build/outputs/apk/release/app-release.apk
+          BUILD_TOOLS=$(find "${ANDROID_SDK_ROOT}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          echo "Using build-tools: ${BUILD_TOOLS}"
+          "${BUILD_TOOLS}/apksigner" verify --verbose "$APK"
+          "${BUILD_TOOLS}/apksigner" verify --print-certs "$APK" | tee apksigner-certs.txt
+          keytool -printcert -jarfile "$APK" | grep -E 'Owner:|Valid from:|Signature algorithm'
+          test ! -e app/build/outputs/apk/release/app-release-unsigned.apk
+          stat -c 'release apk: %s bytes' "$APK"
+
+      - name: Upload signed release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: openhands-mobile-release-apk
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/mapping/release/mapping.txt
+            apksigner-certs.txt
+          if-no-files-found: error
+
+      - name: Upload build reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports
+          path: |
+            app/build/reports/lint-results-debug.html
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+
+  instrumentation:
+    name: Instrumentation (API ${{ matrix.api }}, ${{ matrix.network }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34, 36]
+        network: [normal, slow, offline]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Enable KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build app and test APKs
+        run: ./gradlew assembleDebug assembleDebugAndroidTest --console=plain
+
+      - name: Run deterministic instrumentation suite
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          NETWORK_CONDITION: ${{ matrix.network }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+            -camera-back none -camera-front none
+            ${{ matrix.network == 'slow' && '-netdelay gsm -netspeed gsm' || '' }}
+          script: |
+            set -eu
+            if [ "${NETWORK_CONDITION}" = "offline" ]; then
+              adb shell cmd connectivity airplane-mode enable || true
+              adb shell svc wifi disable || true
+              adb shell svc data disable || true
+            fi
+            ./gradlew connectedDebugAndroidTest \
+              -Pandroid.testInstrumentationRunnerArguments.notAnnotation=dev.openhands.mobile.RequiresInternet \
+              --console=plain
+
+      - name: Upload instrumentation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instrumentation-api${{ matrix.api }}-${{ matrix.network }}
+          path: |
+            app/build/reports/androidTests/connected/
+            app/build/outputs/androidTest-results/connected/
+          if-no-files-found: ignore
+
+  internet-suite:
+    name: Instrumentation with real token (API 36)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Enable KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build app and test APKs
+        run: ./gradlew assembleDebug assembleDebugAndroidTest --console=plain
+
+      - name: Run real-network suite
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          OPENHANDS_TEST_TOKEN: ${{ secrets.OPENHANDS_TEST_TOKEN }}
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+            -camera-back none -camera-front none
+          script: |
+            set -eu
+            if [ -z "${OPENHANDS_TEST_TOKEN}" ]; then
+              echo "OPENHANDS_TEST_TOKEN secret is missing" >&2
+              exit 1
+            fi
+            ./gradlew connectedDebugAndroidTest \
+              -Pandroid.testInstrumentationRunnerArguments.annotation=dev.openhands.mobile.RequiresInternet \
+              -Pandroid.testInstrumentationRunnerArguments.openhandsToken="${OPENHANDS_TEST_TOKEN}" \
+              --console=plain
+            adb shell am force-stop dev.openhands.mobile
+            adb shell am start -W -n dev.openhands.mobile/.MainActivity | tee cold-start.txt
+            sleep 2
+            adb logcat -d -s OpenHandsStartup:V | tee startup-splits.txt
+
+      - name: Upload internet suite results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instrumentation-internet-suite
+          path: |
+            app/build/reports/androidTests/connected/
+            app/build/outputs/androidTest-results/connected/
+            cold-start.txt
+            startup-splits.txt
+          if-no-files-found: ignore

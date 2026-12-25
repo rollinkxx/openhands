@@ -1,0 +1,41 @@
+# Build outputs
+*.apk
+*.aab
+*.ap_
+*.aar
+build/
+.gradle/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local machine config (SDK path, local secrets)
+local.properties
+gradle.properties.local
+
+# IDE / editor
+.idea/
+*.iml
+*.iws
+*.ipr
+out/
+.vscode/
+.DS_Store
+
+# Kotlin
+.kotlin/
+
+# Logs and reports
+*.log
+lint-results*.html
+lint-results*.xml
+
+# Keystores and signing material must never be committed
+*.jks
+*.keystore
+*.p12
+keystore.properties
+signing.properties
+
+# Local agent memory
+.openhands/

@@ -1,0 +1,254 @@
+package dev.openhands.mobile
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import android.os.Message
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.ProgressBar
+
+/**
+ * Owns the WebView: security hardening, navigation policy, progress, offline
+ * reporting, file chooser and renderer-process recovery.
+ */
+class WebController(
+    private val activity: Activity,
+    private val container: FrameLayout,
+    private val progressBar: ProgressBar,
+    private val endpoints: Endpoints,
+    private val listener: Listener,
+) {
+
+    interface Listener {
+        fun onExternalUrl(url: String)
+        fun onRendererGone()
+        fun onOfflineChanged(offline: Boolean)
+    }
+
+    var webView: WebView? = null
+        private set
+
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+    private var lastUrl: String = endpoints.webUrl
+
+    fun create(savedInstanceState: Bundle?) {
+        val view = WebView(activity)
+        view.layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        configure(view)
+        container.addView(view, 0)
+        webView = view
+
+        if (savedInstanceState != null) {
+            view.restoreState(savedInstanceState)
+        } else {
+            view.loadUrl(endpoints.webUrl)
+        }
+    }
+
+    fun saveState(outState: Bundle) {
+        webView?.saveState(outState)
+    }
+
+    fun currentUrlOrNull(): String? = webView?.url
+
+    fun canGoBack(): Boolean = webView?.canGoBack() == true
+
+    fun goBack() {
+        webView?.goBack()
+    }
+
+    fun reload() {
+        listener.onOfflineChanged(false)
+        webView?.reload()
+    }
+
+    fun destroy() {
+        webView?.let {
+            container.removeView(it)
+            it.stopLoading()
+            it.webChromeClient = null
+            it.webViewClient = WebViewClient()
+            it.destroy()
+        }
+        webView = null
+    }
+
+    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode != FILE_CHOOSER_REQUEST) return false
+        val callback = fileChooserCallback ?: return true
+        fileChooserCallback = null
+        val uris = if (resultCode == Activity.RESULT_OK && data != null) {
+            data.clipData?.let { clip ->
+                Array(clip.itemCount) { clip.getItemAt(it).uri }
+            } ?: listOfNotNull(data.data).toTypedArray()
+        } else {
+            null
+        }
+        callback.onReceiveValue(uris)
+        return true
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configure(view: WebView) {
+        val isNight = activity.resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(view, false)
+        }
+
+        with(view.settings) {
+            javaScriptEnabled = true
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            domStorageEnabled = true
+            databaseEnabled = false
+            allowFileAccess = false
+            allowContentAccess = false
+            allowFileAccessFromFileURLs = false
+            allowUniversalAccessFromFileURLs = false
+            mediaPlaybackRequiresUserGesture = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            safeBrowsingEnabled = true
+            setGeolocationEnabled(false)
+            builtInZoomControls = true
+            displayZoomControls = false
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                setAlgorithmicDarkeningAllowed(isNight)
+            } else if (android.os.Build.VERSION.SDK_INT >= 29) {
+                @Suppress("DEPRECATION")
+                forceDark = if (isNight) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
+            }
+        }
+
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest,
+            ): Boolean {
+                val url = request.url.toString()
+                return when (UrlPolicy.decide(url)) {
+                    NavDecision.INTERNAL -> false
+                    NavDecision.EXTERNAL -> {
+                        listener.onExternalUrl(url)
+                        true
+                    }
+                    NavDecision.BLOCKED -> true
+                }
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                lastUrl = url ?: lastUrl
+                progressBar.visibility = ProgressBar.VISIBLE
+                listener.onOfflineChanged(false)
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                progressBar.visibility = ProgressBar.GONE
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: android.webkit.WebResourceError,
+            ) {
+                if (request.isForMainFrame) {
+                    progressBar.visibility = ProgressBar.GONE
+                    listener.onOfflineChanged(true)
+                }
+            }
+
+            override fun onReceivedSslError(
+                view: WebView,
+                handler: SslErrorHandler,
+                error: android.net.http.SslError,
+            ) {
+                handler.cancel()
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: android.webkit.RenderProcessGoneDetail,
+            ): Boolean {
+                container.removeView(view)
+                view.destroy()
+                webView = null
+                listener.onRendererGone()
+                return true
+            }
+        }
+
+        view.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView, newProgress: Int) {
+                progressBar.progress = newProgress
+                progressBar.visibility = if (newProgress < 100) ProgressBar.VISIBLE else ProgressBar.GONE
+            }
+
+            override fun onShowFileChooser(
+                view: WebView,
+                callback: ValueCallback<Array<Uri>>,
+                params: FileChooserParams,
+            ): Boolean {
+                fileChooserCallback?.onReceiveValue(null)
+                fileChooserCallback = callback
+                return try {
+                    val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    activity.startActivityForResult(
+                        Intent.createChooser(intent, activity.getString(R.string.choose_file)),
+                        FILE_CHOOSER_REQUEST,
+                    )
+                    true
+                } catch (e: ActivityNotFoundException) {
+                    fileChooserCallback = null
+                    false
+                }
+            }
+
+            override fun onCreateWindow(
+                view: WebView,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message,
+            ): Boolean = false
+        }
+
+        view.setDownloadListener { url, _, _, _, _ ->
+            when (UrlPolicy.decide(url)) {
+                NavDecision.BLOCKED -> Unit
+                else -> listener.onExternalUrl(url)
+            }
+        }
+    }
+
+    /** Recreates the WebView after the renderer process died and reloads the last page. */
+    fun recover() {
+        destroy()
+        create(null)
+        webView?.loadUrl(lastUrl)
+    }
+
+    private companion object {
+        const val FILE_CHOOSER_REQUEST = 1001
+    }
+}
