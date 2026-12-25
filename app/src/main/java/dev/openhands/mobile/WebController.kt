@@ -331,6 +331,53 @@ class WebController(
         webView?.let { probePage(it, stage = "manual") }
     }
 
+    /**
+     * Asks the page whether the element under [x],[y] can still scroll up. The site scrolls inside
+     * page containers, so the WebView's own scroll position says nothing about a conversation.
+     *
+     * Only the app's own host is probed, and only through `evaluateJavascript`: no JavaScript
+     * bridge is exposed to the page.
+     */
+    fun probeScrollAt(x: Float, y: Float, onResult: (ScrollProbe) -> Unit) {
+        val view = webView
+        if (view == null || !isProbeAllowed(view.url)) {
+            onResult(ScrollProbe.FAILED)
+            return
+        }
+        // Touch coordinates are device pixels; elementFromPoint wants CSS pixels, so undo both
+        // the display density and any pinch zoom.
+        val scale = view.scale.takeIf { it > 0f } ?: 1f
+        val pixelsPerCss = activity.resources.displayMetrics.density * scale
+        val cssX = (x / pixelsPerCss).toInt()
+        val cssY = (y / pixelsPerCss).toInt()
+        view.post {
+            view.evaluateJavascript(scrollProbeJs(cssX, cssY)) { raw ->
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                val kind = json?.optString("k").orEmpty()
+                Log.i(
+                    "OpenHandsWebDiag",
+                    "scroll probe x=$cssX y=$cssY kind=$kind raw=$raw",
+                )
+                onResult(
+                    when (kind) {
+                        "scrolled" -> ScrollProbe.CAN_SCROLL_UP
+                        "top" -> ScrollProbe.AT_TOP
+                        else -> ScrollProbe.FAILED
+                    },
+                )
+            }
+        }
+    }
+
+    /** Runs a script and hands back its raw result; diagnostics and tests read page state with it. */
+    fun evaluateScript(script: String, onResult: (String?) -> Unit) {
+        val view = webView ?: return onResult(null)
+        view.post { view.evaluateJavascript(script) { onResult(it) } }
+    }
+
+    private fun isProbeAllowed(url: String?): Boolean =
+        UrlPolicy.decide(url) == NavDecision.INTERNAL
+
     /** Recreates the WebView after the renderer process died and reloads the last page. */
     fun recover() {
         destroy()
@@ -343,6 +390,21 @@ class WebController(
 
         // Must return an object literal: a returned string is JSON-escaped by
         // evaluateJavascript and would not parse as JSON on the Kotlin side.
+        // k: 'scrolled' when anything under the finger can still scroll up, 'top' when nothing
+        // can, 'unknown' when the point hit no element. Anything but 'top' leaves the gesture
+        // to the page.
+        fun scrollProbeJs(x: Int, y: Int): String =
+            "(function(){try{" +
+                "var se=document.scrollingElement||document.documentElement;" +
+                "if(se&&se.scrollTop>0)return {k:'scrolled',why:'scrollingElement'};" +
+                "var n=document.elementFromPoint($x,$y);" +
+                "if(!n)return {k:'unknown',why:'no-element'};" +
+                "while(n&&n!==document.body&&n!==document.documentElement){" +
+                "if(n.scrollTop>0)return {k:'scrolled',why:'ancestor'};" +
+                "n=n.parentElement;}" +
+                "return {k:'top',why:'reached-root'};" +
+                "}catch(e){return {k:'error',e:String(e&&e.message||e)};}})()"
+
         const val PROBE_JS =
             "(function(){try{" +
                 "var b=document.body;" +

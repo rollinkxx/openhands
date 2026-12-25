@@ -82,6 +82,18 @@ class FakeServer : Closeable {
     }
 
     companion object {
+        /**
+         * The site scrolls inside page containers, so the WebView's own scrollY stays 0 while a
+         * conversation is scrolled. This page reproduces that shape.
+         */
+        const val DEEP_SCROLL_PAGE =
+            "<!doctype html><html><head><title>Dalam</title><style>" +
+                "html,body{margin:0;height:100%;overflow:hidden}" +
+                "#wrapper{height:100%;overflow:auto}" +
+                "#inner{height:3000px;background:linear-gradient(#ffffff,#000000)}" +
+                "</style></head><body><div id=\"wrapper\"><div id=\"inner\">" +
+                "<h1>Percakapan lama</h1></div></div></body></html>"
+
         const val DEFAULT_PAGE =
             "<!doctype html><html><head><title>Uji</title></head>" +
                 "<body><h1 id=\"page-title\">Halaman uji lokal</h1></body></html>"

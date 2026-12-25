@@ -15,7 +15,7 @@ through GitHub, Bitbucket or GitLab. The app stores no credentials of its own.
 | Start | Splash (system splash on API 31+, in-app splash on 26-30) then the site. |
 | Sign in | The site's own OAuth flow inside the WebView; the session cookie stays in the WebView. |
 | Sign out | "Keluar situs" clears the WebView cookies and reloads the site. |
-| Refresh | Pull down at the top of the page, the toolbar button, or the offline panel's retry. |
+| Refresh | Pull down at the top of the page, the toolbar button, or the offline panel's retry. Pulling inside a scrolled conversation scrolls it instead of refreshing. |
 | Network | A transport error shows a retry panel; when the network returns the page reloads once. |
 | Links | Only `https` on `all-hands.dev` (plus the OAuth providers) stays in the WebView; other links open in the browser. |
 

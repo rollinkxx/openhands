@@ -84,6 +84,9 @@ class MainActivity : Activity(), WebController.Listener {
         binding.toolbarReload.setOnClickListener { controller.reload() }
         binding.toolbarLogout.setOnClickListener { signOutOfSite() }
         binding.pullToRefresh.onRefresh = { controller.reload() }
+        binding.pullToRefresh.scrollProbe = { x, y, onResult ->
+            controller.probeScrollAt(x, y, onResult)
+        }
     }
 
     private fun enterWeb(savedInstanceState: Bundle?) {
