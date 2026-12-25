@@ -120,3 +120,23 @@ GitHub Release.
 - API 31+ splash comes from `values-v31/themes.xml` (`windowSplashScreenBackground`,
   `windowSplashScreenAnimatedIcon`); no splashscreen library is used. The base themes set
   `windowBackground` to the same gradient so API 26-30 never flash white either.
+
+## Orchestration notes
+
+- Long or multi-part work is delegated to a separate conversation in the same sandbox, one task per
+  conversation, and each conversation works in its own clone (for example `/tmp/work-<task>`) so
+  concurrent git operations never share a worktree.
+- The orchestrator merges pull requests, bumps versions, tags and publishes releases. Delegated
+  conversations never merge, tag or release.
+- Every delegated task ends with a pull request number and a report of STATUS, HASIL, VERIFIKASI and
+  CATATAN, including the exact commands and observed output behind each claim.
+
+## Orchestration notes
+
+- Long or multi-part work is delegated to a separate conversation in the same sandbox, one task per
+  conversation, and each conversation works in its own clone (for example `/tmp/work-<task>`) so
+  concurrent git operations never share a worktree.
+- The orchestrator merges pull requests, bumps versions, tags and publishes releases. Delegated
+  conversations never merge, tag or release.
+- Every delegated task ends with a pull request number and a report of STATUS, HASIL, VERIFIKASI and
+  CATATAN, including the exact commands and observed output behind each claim.
