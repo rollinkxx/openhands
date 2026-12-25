@@ -139,6 +139,15 @@ class ScreenshotTest {
         captureHeader("header-light", FakeServer.LIGHT_PAGE)
     }
 
+    /** The header must name the open conversation; this frame is the evidence. */
+    @Test
+    fun headerTitle() {
+        captureHeader(
+            "header-title",
+            FakeServer.conversationPage(title = "Rapat Anggaran Q1", text = "Tampilan percakapan"),
+        )
+    }
+
     private fun captureHeader(name: String, page: String) {
         val fake = FakeServer().also {
             it.pageHtml = page

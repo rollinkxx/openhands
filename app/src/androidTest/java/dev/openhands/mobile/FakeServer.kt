@@ -163,6 +163,16 @@ class FakeServer : Closeable {
                 "<input type=\"file\" id=\"pick\" accept=\"$accept\"" +
                 (if (multiple) " multiple" else "") + " hidden></body></html>"
 
+        /**
+         * A page shaped like the site: the conversation name lives in one element, and the full
+         * name is in its title attribute.
+         */
+        fun conversationPage(title: String?, text: String): String =
+            "<!doctype html><html><head><title>Percakapan</title><style>" +
+                "body{margin:0;font:16px/1.5 sans-serif;background:#f5f5f5;color:#111}" +
+                "</style></head><body><h1 data-testid=\"conversation-name-title\"" +
+                (if (title != null) " title=\"$title\"" else "") + ">$text</h1></body></html>"
+
         const val DEFAULT_PAGE =
             "<!doctype html><html><head><title>Uji</title></head>" +
                 "<body><h1 id=\"page-title\">Halaman uji lokal</h1></body></html>"

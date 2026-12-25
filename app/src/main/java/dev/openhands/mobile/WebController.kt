@@ -43,12 +43,16 @@ class WebController(
 
         /** The page's own surface colours, so the header can match them. */
         fun onSurfaceColor(body: String?, root: String?)
+
+        /** The open conversation's name, or null when the page shows none. */
+        fun onConversationTitle(raw: String?)
     }
 
     var webView: WebView? = null
         private set
 
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+    private var titlePolling = false
     private var lastUrl: String = endpoints.webUrl
     private var errorThisLoad = false
 
@@ -91,7 +95,27 @@ class WebController(
         }
     }
 
+    /**
+     * The conversation name changes without a page load, so it is polled. Polling only runs while
+     * the activity is resumed: a hidden WebView must not cost battery.
+     */
+    fun setVisible(visible: Boolean) {
+        titlePolling = visible
+        // The container outlives the WebView, so the timer survives a renderer restart.
+        container.removeCallbacks(titlePoll)
+        if (visible) container.postDelayed(titlePoll, TITLE_POLL_MS)
+    }
+
+    private val titlePoll = object : Runnable {
+        override fun run() {
+            if (!titlePolling) return
+            if (AppStatus.web == WebStatus.Loaded) probeTitle()
+            container.postDelayed(this, TITLE_POLL_MS)
+        }
+    }
+
     fun destroy() {
+        setVisible(false)
         webView?.let {
             container.removeView(it)
             it.stopLoading()
@@ -164,6 +188,11 @@ class WebController(
         }
 
         view.webViewClient = object : WebViewClient() {
+            // Single page apps change conversation without a load, so the name is re-read here.
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                probeTitle()
+            }
+
             override fun shouldOverrideUrlLoading(
                 view: WebView,
                 request: WebResourceRequest,
@@ -208,6 +237,7 @@ class WebController(
                     listener.onPageLoaded()
                 }
                 probePage(view, stage = "finished")
+                probeTitle()
             }
 
     // Only a main-frame transport error shows the retry panel. HTTP status errors
@@ -334,6 +364,20 @@ class WebController(
         }
     }
 
+    /**
+     * Reads the open conversation's name. The site keeps it in one element and swaps it as the user
+     * moves between conversations, so this runs on load, on history changes and on a timer.
+     */
+    private fun probeTitle() {
+        val view = webView ?: return
+        if (!isProbeAllowed(view.url)) return
+        // Every caller is already on the UI thread, so no view.post hop is needed.
+        view.evaluateJavascript(TITLE_JS) { raw ->
+            val json = runCatching { JSONObject(raw) }.getOrNull()
+            listener.onConversationTitle(json?.optString("t"))
+        }
+    }
+
     /** Re-probes the visible page; used by tests while a single page app finishes hydrating. */
     fun probeCurrentPage() {
         webView?.let { probePage(it, stage = "manual") }
@@ -412,6 +456,19 @@ class WebController(
                 "n=n.parentElement;}" +
                 "return {k:'top',why:'reached-root'};" +
                 "}catch(e){return {k:'error',e:String(e&&e.message||e)};}})()"
+
+        const val TITLE_POLL_MS = 2_000L
+
+        // Must return an object literal: a returned string is JSON-escaped by evaluateJavascript.
+        // The title attribute holds the full name; textContent is the fallback when it is absent.
+        const val TITLE_JS =
+            "(function(){try{" +
+                "var el=document.querySelector('[data-testid=\"conversation-name-title\"]');" +
+                "if(!el)return {t:''};" +
+                "var a=el.getAttribute('title');" +
+                "var s=(a&&a.trim())?a:el.textContent;" +
+                "return {t:s||''};" +
+                "}catch(e){return {t:''};}})()"
 
         const val PROBE_JS =
             "(function(){try{" +
