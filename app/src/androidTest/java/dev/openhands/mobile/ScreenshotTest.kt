@@ -136,6 +136,7 @@ class ScreenshotTest {
 
     @Test
     fun headerLight() {
+        error("temporary failure: proving the screenshot job fails when a test fails")
         captureHeader("header-light", FakeServer.LIGHT_PAGE)
     }
 
