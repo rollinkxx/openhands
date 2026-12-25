@@ -8,6 +8,9 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Minimal HTTP/1.1 server on the loopback interface so instrumentation tests never
@@ -16,7 +19,12 @@ import java.util.concurrent.Executors
 class FakeServer : Closeable {
 
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
-    private val pool = Executors.newCachedThreadPool()
+    private val pool = Executors.newCachedThreadPool { task ->
+        // Daemon threads: a handler still blocked on a socket must never keep the test process up.
+        Thread(task, "FakeServer").apply { isDaemon = true }
+    }
+    private val closed = AtomicBoolean(false)
+    private val started = AtomicBoolean(false)
 
     val port: Int get() = server.localPort
     val baseUrl: String get() = "http://127.0.0.1:$port"
@@ -27,14 +35,23 @@ class FakeServer : Closeable {
     val requestPaths = CopyOnWriteArrayList<String>()
 
     fun start() {
-        pool.execute {
-            while (!server.isClosed) {
-                val socket = try {
-                    server.accept()
-                } catch (e: Exception) {
-                    break
-                }
+        if (closed.get() || !started.compareAndSet(false, true)) return
+        pool.execute { acceptLoop() }
+    }
+
+    private fun acceptLoop() {
+        while (!closed.get()) {
+            val socket = try {
+                server.accept()
+            } catch (e: Exception) {
+                break
+            }
+            try {
                 pool.execute { handle(socket) }
+            } catch (e: RejectedExecutionException) {
+                // close() won the race with this connection. Dropping it is fine; letting the
+                // rejection escape would kill the instrumented process.
+                runCatching { socket.close() }
             }
         }
     }
@@ -76,12 +93,20 @@ class FakeServer : Closeable {
         }
     }
 
+    /**
+     * Idempotent. The socket goes first so a blocked `accept()` returns, then the pool stops
+     * taking work and gets a moment to finish the handlers that are already running.
+     */
     override fun close() {
+        if (!closed.compareAndSet(false, true)) return
         runCatching { server.close() }
         pool.shutdownNow()
+        runCatching { pool.awaitTermination(CLOSE_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
     }
 
     companion object {
+        private const val CLOSE_TIMEOUT_MS = 500L
+
         /**
          * The site scrolls inside page containers, so the WebView's own scrollY stays 0 while a
          * conversation is scrolled. This page reproduces that shape.
