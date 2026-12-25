@@ -27,12 +27,13 @@ val signingKeyPassword = signingValue("ANDROID_KEY_PASSWORD", "keyPassword")
 val hasSigning = listOf(keystorePath, signingStorePassword, keyAliasName, signingKeyPassword).all { it != null }
 val releaseTaskRequested = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
 
+val unsignedReleaseMessage =
+    "Release signing is not configured. Set ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, " +
+        "ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD, or provide keystore.properties. " +
+        "Unsigned release artifacts are never produced."
+
 if (releaseTaskRequested && !hasSigning) {
-    throw GradleException(
-        "Release signing is not configured. Set ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, " +
-            "ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD, or provide keystore.properties. " +
-            "Unsigned release artifacts are never produced.",
-    )
+    throw GradleException(unsignedReleaseMessage)
 }
 if (hasSigning && !rootProject.file(keystorePath!!).exists()) {
     throw GradleException("Keystore file not found at $keystorePath; release builds need a signing key.")
@@ -58,6 +59,9 @@ android {
                 storePassword = signingStorePassword
                 keyAlias = keyAliasName
                 keyPassword = signingKeyPassword
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
@@ -73,7 +77,17 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("release")
+            if (hasSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
+
+    // `./gradlew build` never names a Release task, so guard the release packaging tasks
+    // themselves; an unsigned release artifact must be impossible.
+    tasks.matching { it.name in setOf("packageRelease", "bundleRelease", "assembleRelease") }.configureEach {
+        doFirst {
+            if (!hasSigning) throw GradleException(unsignedReleaseMessage)
         }
     }
 

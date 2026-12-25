@@ -55,14 +55,25 @@ jobs:
         run: ./gradlew assembleRelease --console=plain
 
       - name: Verify release signature and certificate validity
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -eu
           APK=app/build/outputs/apk/release/app-release.apk
           BUILD_TOOLS=$(find "${ANDROID_SDK_ROOT}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           echo "Using build-tools: ${BUILD_TOOLS}"
-          "${BUILD_TOOLS}/apksigner" verify --verbose "$APK"
+          "${BUILD_TOOLS}/apksigner" verify --verbose "$APK" | tee apksigner-verify.txt
+          grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' apksigner-verify.txt
           "${BUILD_TOOLS}/apksigner" verify --print-certs "$APK" | tee apksigner-certs.txt
-          keytool -printcert -jarfile "$APK" | grep -E 'Owner:|Valid from:|Signature algorithm'
+          SIGNER_SHA=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' apksigner-certs.txt)
+          KEYSTORE_REPORT=$(keytool -list -v -keystore "${RUNNER_TEMP}/release.p12" \
+            -storetype PKCS12 -storepass:env ANDROID_KEYSTORE_PASSWORD)
+          echo "${KEYSTORE_REPORT}" | grep -E 'Alias name:|Valid from:|SHA256:'
+          KEY_SHA=$(echo "${KEYSTORE_REPORT}" | sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          if [ "${SIGNER_SHA}" != "${KEY_SHA}" ]; then
+            echo "APK signer does not match the release keystore" >&2
+            exit 1
+          fi
           test ! -e app/build/outputs/apk/release/app-release-unsigned.apk
           stat -c 'release apk: %s bytes' "$APK"
 
@@ -198,10 +209,21 @@ jobs:
               echo "OPENHANDS_TEST_TOKEN secret is missing" >&2
               exit 1
             fi
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            printf '%s' "${OPENHANDS_TEST_TOKEN}" | adb shell run-as dev.openhands.mobile \
+              sh -c 'cat > files/openhands_test_token; chmod 600 files/openhands_test_token'
+            adb shell run-as dev.openhands.mobile ls -l files/openhands_test_token
             ./gradlew connectedDebugAndroidTest \
               -Pandroid.testInstrumentationRunnerArguments.annotation=dev.openhands.mobile.RequiresInternet \
-              -Pandroid.testInstrumentationRunnerArguments.openhandsToken="${OPENHANDS_TEST_TOKEN}" \
               --console=plain
+            if grep -RIlF -- "${OPENHANDS_TEST_TOKEN}" app/build/reports app/build/outputs/androidTest-results; then
+              echo "token leaked into test artifacts" >&2
+              exit 1
+            fi
+            if adb logcat -d | grep -Fq -- "${OPENHANDS_TEST_TOKEN}"; then
+              echo "token leaked into logcat" >&2
+              exit 1
+            fi
             adb shell am force-stop dev.openhands.mobile
             adb shell am start -W -n dev.openhands.mobile/.MainActivity | tee cold-start.txt
             sleep 2

@@ -34,7 +34,8 @@ Alternatively provide a gitignored `keystore.properties` (`storeFile`, `storePas
 
 - `app/src/test` - JVM unit tests for URL policy and the login rate limiter.
 - `app/src/androidTest` - Espresso tests against a loopback HTTP server (`FakeServer`), plus a
-  real-network suite tagged `@RequiresInternet` that needs `-e openhandsToken <token>`.
+  real-network suite tagged `@RequiresInternet`; CI stages the token as a private 0600 file via
+  `adb shell run-as`, never as a Gradle property or instrumentation argument.
 
 CI (`.github/workflows/android-emulator.yml`) builds the signed APK, runs lint and unit tests,
 then runs the instrumentation suites on API 34/36 emulators under normal, slow and offline

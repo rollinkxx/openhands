@@ -31,8 +31,11 @@ Without `JAVA_HOME` the wrapper fails, so always source the script first.
 
 `app/build.gradle.kts` reads `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`,
 `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, falling back to a gitignored
-`keystore.properties`. Any task whose name contains `Release` fails at configuration time when
-these are missing, and a missing keystore file fails as well.
+`keystore.properties`. Configuration never depends on credentials, so `assembleDebug`, lint and
+tests work without them. Any requested task whose name contains `Release`, and the
+`packageRelease`/`bundleRelease`/`assembleRelease` tasks themselves, abort with a clear message
+when the credentials are missing; an unsigned release APK is never produced. Signing uses APK
+signature schemes v2 and v3 (v1 disabled, minSdk 26).
 
 Local sandbox keystore: `~/.openhands/keystore/openhands-release.p12` (alias `openhands`,
 PKCS12, RSA 4096, valid until 2526). Password lives in `~/.openhands/keystore/storepass`; never
@@ -46,7 +49,7 @@ copy it into the repo or into command output. CI receives it through repository 
 | `AuthClient.kt` | `GET /api/v1/users/me` with `Authorization: Bearer` |
 | `TokenStore.kt` | AES-GCM token at rest via Android Keystore, stored in `openhands_auth` prefs |
 | `LoginLimiter.kt` | 5 failures / 5 min window -> 60 s lockout |
-| `UrlPolicy.kt` | internal vs external vs blocked navigation for the WebView |
+| `UrlPolicy.kt` | internal vs external vs blocked navigation; keeps OAuth hosts (`*.all-hands.dev`, github.com login paths, accounts.google.com) inside the WebView |
 | `WebController.kt` | WebView setup, cookie persistence, dark mode, error/reload state |
 | `TiltFrameLayout.kt` | 3D tilt/parallax shell (cancels own touches so WebView keeps scrolling) |
 | `OpenHandsApp.kt` | cold-start timing splits logged under `OpenHandsStartup` |
@@ -60,8 +63,12 @@ copy it into the repo or into command output. CI receives it through repository 
 
 - `LoginFlowTest` runs against `FakeServer` (loopback HTTP), so it needs no internet: login
   errors, 401 handling, web load, rotation survival, offline retry panel, logout.
-- `InternetSuite` is tagged `@RequiresInternet` and needs the real token:
-  `./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.annotation=dev.openhands.mobile.RequiresInternet -Pandroid.testInstrumentationRunnerArguments.openhandsToken=...`
+- `InternetSuite` is tagged `@RequiresInternet` and validates a real token. CI stages the token
+  as a private file, never as a Gradle property or instrumentation argument:
+  `printf '%s' "$OPENHANDS_TEST_TOKEN" | adb shell run-as dev.openhands.mobile sh -c 'cat > files/openhands_test_token; chmod 600 files/openhands_test_token'`.
+  The test reads `filesDir/openhands_test_token`, deletes it when finished, and the job fails if
+  the token shows up in test reports or logcat. It also taps the site's login control and logs
+  only the resulting scheme/host/path, to prove the OAuth redirect stays inside the WebView.
 - Deterministic runs must exclude it with
   `-Pandroid.testInstrumentationRunnerArguments.notAnnotation=dev.openhands.mobile.RequiresInternet`.
 

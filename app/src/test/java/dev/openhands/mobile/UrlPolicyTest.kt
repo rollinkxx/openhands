@@ -15,7 +15,25 @@ class UrlPolicyTest {
     @Test
     fun sendsForeignHostsToBrowser() {
         assertEquals(NavDecision.EXTERNAL, UrlPolicy.decide("https://github.com/All-Hands-AI"))
+        assertEquals(NavDecision.EXTERNAL, UrlPolicy.decide("https://evil.example/login"))
         assertEquals(NavDecision.EXTERNAL, UrlPolicy.decide("mailto:support@all-hands.dev"))
+    }
+
+    @Test
+    fun keepsOauthLoginHostsInsideTheWebView() {
+        assertEquals(
+            NavDecision.INTERNAL,
+            UrlPolicy.decide("https://github.com/login/oauth/authorize?client_id=abc&state=xyz"),
+        )
+        assertEquals(NavDecision.INTERNAL, UrlPolicy.decide("https://github.com/session"))
+        assertEquals(
+            NavDecision.INTERNAL,
+            UrlPolicy.decide("https://accounts.google.com/o/oauth2/v2/auth?client_id=abc"),
+        )
+        assertEquals(
+            NavDecision.INTERNAL,
+            UrlPolicy.decide("https://accounts.google.com/v3/signin/identifier"),
+        )
     }
 
     @Test
