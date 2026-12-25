@@ -57,6 +57,7 @@ jobs:
       - name: Verify release signature and certificate validity
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           set -eu
           APK=app/build/outputs/apk/release/app-release.apk
@@ -65,12 +66,16 @@ jobs:
           "${BUILD_TOOLS}/apksigner" verify --verbose "$APK" | tee apksigner-verify.txt
           grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' apksigner-verify.txt
           "${BUILD_TOOLS}/apksigner" verify --print-certs "$APK" | tee apksigner-certs.txt
-          SIGNER_SHA=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' apksigner-certs.txt)
-          KEYSTORE_REPORT=$(keytool -list -v -keystore "${RUNNER_TEMP}/release.p12" \
-            -storetype PKCS12 -storepass:env ANDROID_KEYSTORE_PASSWORD)
-          echo "${KEYSTORE_REPORT}" | grep -E 'Alias name:|Valid from:|SHA256:'
-          KEY_SHA=$(echo "${KEYSTORE_REPORT}" | sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ':' | tr '[:upper:]' '[:lower:]')
-          if [ "${SIGNER_SHA}" != "${KEY_SHA}" ]; then
+          SIGNER_SHA=$(sed -n 's/^.*Signer.*certificate SHA-256 digest: //p' apksigner-certs.txt \
+            | head -1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          KEY_SHA=$(keytool -exportcert -alias "${ANDROID_KEY_ALIAS}" \
+            -keystore "${RUNNER_TEMP}/release.p12" -storetype PKCS12 \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD | sha256sum | cut -d' ' -f1)
+          keytool -list -v -keystore "${RUNNER_TEMP}/release.p12" -storetype PKCS12 \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD | grep -E 'Alias name:|Valid from:'
+          echo "signer sha256=${SIGNER_SHA}"
+          echo "keystore sha256=${KEY_SHA}"
+          if [ -z "${SIGNER_SHA}" ] || [ "${SIGNER_SHA}" != "${KEY_SHA}" ]; then
             echo "APK signer does not match the release keystore" >&2
             exit 1
           fi
@@ -134,6 +139,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           NETWORK_CONDITION: ${{ matrix.network }}
+          SUITE: deterministic
         with:
           api-level: ${{ matrix.api }}
           target: google_apis
@@ -143,16 +149,7 @@ jobs:
             -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
             -camera-back none -camera-front none
             ${{ matrix.network == 'slow' && '-netdelay gsm -netspeed gsm' || '' }}
-          script: |
-            set -eu
-            if [ "${NETWORK_CONDITION}" = "offline" ]; then
-              adb shell cmd connectivity airplane-mode enable || true
-              adb shell svc wifi disable || true
-              adb shell svc data disable || true
-            fi
-            ./gradlew connectedDebugAndroidTest \
-              -Pandroid.testInstrumentationRunnerArguments.notAnnotation=dev.openhands.mobile.RequiresInternet \
-              --console=plain
+          script: ./scripts/run-instrumented-tests.sh
 
       - name: Upload instrumentation results
         if: always()
@@ -195,6 +192,8 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           OPENHANDS_TEST_TOKEN: ${{ secrets.OPENHANDS_TEST_TOKEN }}
+          SUITE: internet
+          NETWORK_CONDITION: normal
         with:
           api-level: 36
           target: google_apis
@@ -203,31 +202,7 @@ jobs:
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
             -camera-back none -camera-front none
-          script: |
-            set -eu
-            if [ -z "${OPENHANDS_TEST_TOKEN}" ]; then
-              echo "OPENHANDS_TEST_TOKEN secret is missing" >&2
-              exit 1
-            fi
-            adb install -r app/build/outputs/apk/debug/app-debug.apk
-            printf '%s' "${OPENHANDS_TEST_TOKEN}" | adb shell run-as dev.openhands.mobile \
-              sh -c 'cat > files/openhands_test_token; chmod 600 files/openhands_test_token'
-            adb shell run-as dev.openhands.mobile ls -l files/openhands_test_token
-            ./gradlew connectedDebugAndroidTest \
-              -Pandroid.testInstrumentationRunnerArguments.annotation=dev.openhands.mobile.RequiresInternet \
-              --console=plain
-            if grep -RIlF -- "${OPENHANDS_TEST_TOKEN}" app/build/reports app/build/outputs/androidTest-results; then
-              echo "token leaked into test artifacts" >&2
-              exit 1
-            fi
-            if adb logcat -d | grep -Fq -- "${OPENHANDS_TEST_TOKEN}"; then
-              echo "token leaked into logcat" >&2
-              exit 1
-            fi
-            adb shell am force-stop dev.openhands.mobile
-            adb shell am start -W -n dev.openhands.mobile/.MainActivity | tee cold-start.txt
-            sleep 2
-            adb logcat -d -s OpenHandsStartup:V | tee startup-splits.txt
+          script: ./scripts/run-instrumented-tests.sh
 
       - name: Upload internet suite results
         if: always()

@@ -74,6 +74,11 @@ copy it into the repo or into command output. CI receives it through repository 
 
 ## CI
 
+`Lint` stays at 0/0. Instrumentation logic lives in `scripts/run-instrumented-tests.sh`
+(`NETWORK_CONDITION` + `SUITE` env): emulator-runner executes `script:` line by line through
+`sh -c`, so multi-line `if` blocks in the workflow break. The script applies the network
+condition, stages the token, runs Gradle, scans for leaks and prints test counts.
+
 `.github/workflows/android-emulator.yml` (push to `feat/android-mobile`, `workflow_dispatch`):
 decode keystore secret, build debug + signed release, verify signature and print certificate
 validity, run lint/unit tests, then instrumentation on API 34 and 36 under normal / slow
