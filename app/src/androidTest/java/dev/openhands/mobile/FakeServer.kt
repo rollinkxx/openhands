@@ -148,6 +148,21 @@ class FakeServer : Closeable {
                 "<div class=\"card\">Balasan kedua yang lebih panjang, supaya kartu " +
                 "menutupi lebih banyak tinggi layar.</div></main></body></html>"
 
+        /** Text of the tap target on [filePickerPage]; the tests find it through accessibility. */
+        const val FILE_PICKER_LABEL = "Pilih berkas uji"
+
+        /**
+         * A page with a file input the tests can tap. The label is a full-width block, so a tap
+         * anywhere in it activates the hidden input and the WebView asks for a file chooser.
+         */
+        fun filePickerPage(multiple: Boolean, accept: String): String =
+            "<!doctype html><html><head><title>Pilih</title><style>" +
+                "body{margin:0;font:16px/1.5 sans-serif;background:#f5f5f5;color:#111}" +
+                "label{display:block;height:320px;padding:24px;background:#dbeafe;font-size:20px}" +
+                "</style></head><body><label for=\"pick\">$FILE_PICKER_LABEL</label>" +
+                "<input type=\"file\" id=\"pick\" accept=\"$accept\"" +
+                (if (multiple) " multiple" else "") + " hidden></body></html>"
+
         const val DEFAULT_PAGE =
             "<!doctype html><html><head><title>Uji</title></head>" +
                 "<body><h1 id=\"page-title\">Halaman uji lokal</h1></body></html>"

@@ -38,6 +38,14 @@ object AppStatus {
     @Volatile
     var webTextLength: Int = -1
 
+    /** True once the file chooser answered, so a cancelled pick is not mistaken for a pending one. */
+    @Volatile
+    var fileChooserAnswered: Boolean = false
+
+    /** URIs handed to the WebView file chooser callback; null when the user cancelled. */
+    @Volatile
+    var fileChooserUris: List<String>? = null
+
     fun reset() {
         screen = AppScreen.SPLASH
         web = WebStatus.Idle
@@ -46,6 +54,8 @@ object AppStatus {
         webFinalUrl = null
         webTitle = null
         webTextLength = -1
+        fileChooserAnswered = false
+        fileChooserUris = null
     }
 
     fun describe(): String =
