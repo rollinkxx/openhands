@@ -193,27 +193,6 @@ class WebController(
                 probePage(view, stage = "finished")
             }
 
-            /**
-     * Records what the page actually contains so a white screenshot can be told apart from a
-     * page without content. Values land in AppStatus and in logcat under OpenHandsWebDiag.
-     */
-    private fun probePage(view: WebView, stage: String) {
-        AppStatus.webFinalUrl = view.url ?: AppStatus.webFinalUrl
-        view.evaluateJavascript(PROBE_JS) { raw ->
-            val json = runCatching { JSONObject(raw) }.getOrNull()
-            val title = json?.optString("t").orEmpty()
-            val textLength = json?.optInt("n", -1) ?: -1
-            val href = json?.optString("u").orEmpty().ifEmpty { view.url.orEmpty() }
-            AppStatus.webFinalUrl = href
-            AppStatus.webTitle = title
-            AppStatus.webTextLength = textLength
-            Log.i(
-                "OpenHandsWebDiag",
-                "stage=$stage url=$href title=$title textLength=$textLength",
-            )
-        }
-    }
-
     // Only a main-frame transport error shows the retry panel. HTTP status errors
             // (onReceivedHttpError) still render server content and must not replace it.
             override fun onReceivedError(
@@ -241,6 +220,11 @@ class WebController(
                 view: WebView,
                 detail: android.webkit.RenderProcessGoneDetail,
             ): Boolean {
+                Log.e(
+                    "OpenHandsWebDiag",
+                    "renderer process gone: crashed=${detail.didCrash()} url=${view.url}",
+                )
+                AppStatus.web = WebStatus.Error(-1, "renderer process gone")
                 container.removeView(view)
                 view.destroy()
                 webView = null
@@ -294,6 +278,32 @@ class WebController(
         }
     }
 
+    /**
+     * Records what the page actually contains so a white screenshot can be told apart from a
+     * page without content. Values land in AppStatus and in logcat under OpenHandsWebDiag.
+     */
+    private fun probePage(view: WebView, stage: String) {
+        AppStatus.webFinalUrl = view.url ?: AppStatus.webFinalUrl
+        view.evaluateJavascript(PROBE_JS) { raw ->
+            val json = runCatching { JSONObject(raw) }.getOrNull()
+            val title = json?.optString("t").orEmpty()
+            val textLength = json?.optInt("n", -1) ?: -1
+            val href = json?.optString("u").orEmpty().ifEmpty { view.url.orEmpty() }
+            AppStatus.webFinalUrl = href
+            AppStatus.webTitle = title
+            AppStatus.webTextLength = textLength
+            Log.i(
+                "OpenHandsWebDiag",
+                "stage=$stage url=$href title=$title textLength=$textLength",
+            )
+        }
+    }
+
+    /** Re-probes the visible page; used by tests while a single page app finishes hydrating. */
+    fun probeCurrentPage() {
+        webView?.let { probePage(it, stage = "manual") }
+    }
+
     /** Recreates the WebView after the renderer process died and reloads the last page. */
     fun recover() {
         destroy()
@@ -304,11 +314,13 @@ class WebController(
     private companion object {
         const val FILE_CHOOSER_REQUEST = 1001
 
+        // Must return an object literal: a returned string is JSON-escaped by
+        // evaluateJavascript and would not parse as JSON on the Kotlin side.
         const val PROBE_JS =
-            "(function(){try{return JSON.stringify({" +
-                "'t':document.title||''," +
-                "'n':document.body?document.body.innerText.length:-1," +
-                "'u':location.href});" +
-                "}catch(e){return JSON.stringify({'t':'','n':-1,'u':location.href});}})()"
+            "(function(){try{return {" +
+                "t:document.title||''," +
+                "n:(document.body&&document.body.innerText)?document.body.innerText.length:-1," +
+                "u:location.href};" +
+                "}catch(e){return {t:'',n:-1,u:location.href};}})()"
     }
 }

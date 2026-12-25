@@ -21,7 +21,7 @@ class MainActivity : Activity(), WebController.Listener {
     private lateinit var endpoints: Endpoints
     private lateinit var tokenStore: TokenStore
     private lateinit var authClient: AuthClient
-    private lateinit var controller: WebController
+    internal lateinit var controller: WebController
 
     private val limiter = LoginLimiter()
     private val executor = Executors.newSingleThreadExecutor()

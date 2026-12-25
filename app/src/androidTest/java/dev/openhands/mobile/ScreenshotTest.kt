@@ -74,6 +74,12 @@ class ScreenshotTest {
             scenario.awaitCondition("renderer never committed the page", timeoutMs = 30_000L) {
                 AppStatus.webCommitVisible
             }
+            val textAppeared = scenario.waitForPageText(timeoutMs = 20_000L)
+            Log.i(
+                "OpenHandsWebDiag",
+                "page text appeared=$textAppeared url=${AppStatus.webFinalUrl} " +
+                    "title=${AppStatus.webTitle} textLength=${AppStatus.webTextLength}",
+            )
             scenario.awaitDeferredFrame()
             Log.i("OpenHandsWebDiag", "screenshot diagnostics: ${AppStatus.describe()}")
             if (!Screenshots.captureBestEffort("web")) {
@@ -113,6 +119,20 @@ class ScreenshotTest {
             }
             Screenshots.capture("offline")
         }
+    }
+
+    /**
+     * Re-probes the page until it reports text. Returns false instead of failing, because a blank
+     * single page app shell is a finding to report, not a test failure.
+     */
+    private fun ActivityScenario<MainActivity>.waitForPageText(timeoutMs: Long): Boolean {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            onActivity { it.controller.probeCurrentPage() }
+            if (AppStatus.webTextLength > 0) return true
+            Thread.sleep(POLL_INTERVAL_MS)
+        }
+        return AppStatus.webTextLength > 0
     }
 
     private fun ActivityScenario<MainActivity>.awaitDeferredFrame() {
