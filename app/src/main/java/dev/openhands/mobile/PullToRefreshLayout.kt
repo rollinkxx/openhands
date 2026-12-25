@@ -8,8 +8,12 @@ import android.widget.FrameLayout
 import android.widget.ProgressBar
 
 /**
- * Pull-to-refresh without a dependency: drags the content down while the WebView is at the top
- * and calls [onRefresh] once the drag passes the trigger distance.
+ * Pull-to-refresh without a dependency: drags the content down while the page is at the top and
+ * calls [onRefresh] once the drag passes the trigger distance.
+ *
+ * The page decides whether it is at the top, because the site scrolls inside page containers and
+ * the WebView's own scroll position stays 0 while a conversation is scrolled. Until [scrollProbe]
+ * answers "at the top", the gesture belongs to the page.
  */
 class PullToRefreshLayout @JvmOverloads constructor(
     context: Context,
@@ -17,6 +21,9 @@ class PullToRefreshLayout @JvmOverloads constructor(
 ) : FrameLayout(context, attrs) {
 
     var onRefresh: (() -> Unit)? = null
+
+    /** Asks the page whether the element under the finger can still scroll up. */
+    var scrollProbe: ((x: Float, y: Float, onResult: (ScrollProbe) -> Unit) -> Unit)? = null
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val maxDrag = 96f * resources.displayMetrics.density
@@ -32,6 +39,8 @@ class PullToRefreshLayout @JvmOverloads constructor(
     private var dragging = false
     private var dragDistance = 0f
     private var refreshing = false
+    private var probe = ScrollProbe.FAILED
+    private var probeGeneration = 0
 
     init {
         addView(
@@ -43,23 +52,37 @@ class PullToRefreshLayout @JvmOverloads constructor(
         )
     }
 
-    /** The drag only starts when nothing inside the content can scroll up any further. */
-    private fun canScrollUp(): Boolean {
+    /** The Android side of the question: the WebView itself, or any view inside it. */
+    private fun viewTreeCanScrollUp(): Boolean {
         for (index in 0 until childCount) {
             val child = getChildAt(index)
-            if (child !== indicator && canScrollUp(child)) return true
+            if (child !== indicator && viewTreeCanScrollUp(child)) return true
         }
         return false
     }
 
-    private fun canScrollUp(view: View): Boolean {
+    private fun viewTreeCanScrollUp(view: View): Boolean {
         if (view.canScrollVertically(-1)) return true
         if (view is android.view.ViewGroup) {
             for (index in 0 until view.childCount) {
-                if (canScrollUp(view.getChildAt(index))) return true
+                if (viewTreeCanScrollUp(view.getChildAt(index))) return true
             }
         }
         return false
+    }
+
+    private fun startProbe(x: Float, y: Float) {
+        val generation = ++probeGeneration
+        val provider = scrollProbe
+        if (provider == null) {
+            probe = ScrollProbe.FAILED
+            return
+        }
+        probe = ScrollProbe.PENDING
+        provider(x, y) { result ->
+            // A late answer from an earlier gesture must not decide this one.
+            if (generation == probeGeneration) probe = result
+        }
     }
 
     private fun content(): View? {
@@ -76,9 +99,16 @@ class PullToRefreshLayout @JvmOverloads constructor(
             MotionEvent.ACTION_DOWN -> {
                 startY = event.y
                 dragging = false
+                startProbe(event.x, event.y)
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!canScrollUp() && event.y - startY > touchSlop) {
+                val intercept = PullDecision.shouldIntercept(
+                    probe = probe,
+                    webViewCanScrollUp = viewTreeCanScrollUp(),
+                    dragDistance = event.y - startY,
+                    touchSlop = touchSlop.toFloat(),
+                )
+                if (intercept) {
                     dragging = true
                     return true
                 }
@@ -98,7 +128,7 @@ class PullToRefreshLayout @JvmOverloads constructor(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (event.actionMasked == MotionEvent.ACTION_UP) performClick()
-                val shouldRefresh = dragDistance >= trigger
+                val shouldRefresh = PullDecision.shouldRefresh(dragDistance, trigger, refreshing)
                 dragDistance = 0f
                 dragging = false
                 if (shouldRefresh) startRefresh() else reset()

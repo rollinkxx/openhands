@@ -128,14 +128,100 @@ class WebViewFlowTest {
         }
     }
 
+    /**
+     * The reported bug: a conversation scrolled inside a page container must keep the gesture.
+     * The WebView's own scrollY is 0 here, so only the page probe can tell the difference.
+     */
+    @Test
+    fun pullInsideAScrolledContainerDoesNotReload() {
+        val fake = startServer()
+        fake.pageHtml = FakeServer.DEEP_SCROLL_PAGE
+        ActivityScenario.launch<MainActivity>(intentFor(fake, path = "/deep")).use { scenario ->
+            scenario.awaitCondition("page did not load") { AppStatus.web == WebStatus.Loaded }
+            scenario.awaitCondition("page title was not probed") { !AppStatus.webTitle.isNullOrEmpty() }
+
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            val width = device.displayWidth
+            val height = device.displayHeight
+
+            // Finger up: scroll the inner container down.
+            device.swipe(width / 2, (height * 0.75f).toInt(), width / 2, (height * 0.35f).toInt(), SWIPE_STEPS)
+            val scrolledTo = scenario.awaitScrollTop("container did not scroll")
+            assertTrue("container did not scroll: scrollTop=$scrolledTo", scrolledTo > 0)
+
+            val loadsBefore = AppStatus.webLoadAttempts
+            // Finger down: the user wants the earlier messages, not a refresh.
+            device.swipe(width / 2, (height * 0.35f).toInt(), width / 2, (height * 0.75f).toInt(), SWIPE_STEPS)
+
+            val afterPull = scenario.scrollTop()
+            assertTrue(
+                "scrollTop did not decrease: $scrolledTo -> $afterPull",
+                afterPull < scrolledTo,
+            )
+            assertEquals(
+                "pulling inside a scrolled container reloaded the page",
+                loadsBefore,
+                AppStatus.webLoadAttempts,
+            )
+        }
+    }
+
+    /** The gesture must still work when the page really is at the top. */
+    @Test
+    fun pullAtTheTopOfAShortPageReloads() {
+        val fake = startServer()
+        ActivityScenario.launch<MainActivity>(intentFor(fake)).use { scenario ->
+            scenario.awaitCondition("page did not load") { AppStatus.web == WebStatus.Loaded }
+            assertEquals("page was not at the top", 0, scenario.scrollTop())
+
+            val loadsBefore = AppStatus.webLoadAttempts
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            val width = device.displayWidth
+            val height = device.displayHeight
+            device.swipe(width / 2, (height * 0.25f).toInt(), width / 2, (height * 0.75f).toInt(), SWIPE_STEPS)
+
+            scenario.awaitCondition("the pull gesture did not reload") {
+                AppStatus.webLoadAttempts > loadsBefore
+            }
+        }
+    }
+
     private fun startServer(): FakeServer = FakeServer().also {
         it.start()
         server = it
     }
 
-    private fun intentFor(fake: FakeServer) = Intent(context, MainActivity::class.java).apply {
-        putExtra(AppConfig.EXTRA_API_BASE, fake.baseUrl)
-        putExtra(AppConfig.EXTRA_WEB_URL, fake.baseUrl + "/")
+    private fun intentFor(fake: FakeServer, path: String = "/") =
+        Intent(context, MainActivity::class.java).apply {
+            putExtra(AppConfig.EXTRA_API_BASE, fake.baseUrl)
+            putExtra(AppConfig.EXTRA_WEB_URL, fake.baseUrl + path)
+        }
+
+    /** Reads the page scroll position; the JS callback runs on the main thread, so wait off it. */
+    private fun ActivityScenario<MainActivity>.scrollTop(): Int {
+        var value = -1
+        val latch = java.util.concurrent.CountDownLatch(1)
+        onActivity { activity ->
+            activity.controller.evaluateScript(
+                "(function(){var w=document.getElementById('wrapper');" +
+                    "var se=document.scrollingElement||document.documentElement;" +
+                    "return String(w?w.scrollTop:(se?se.scrollTop:0));})()",
+            ) { raw ->
+                value = raw?.trim('"')?.toFloatOrNull()?.toInt() ?: -1
+                latch.countDown()
+            }
+        }
+        latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        return value
+    }
+
+    private fun ActivityScenario<MainActivity>.awaitScrollTop(reason: String): Int {
+        var value = -1
+        awaitCondition(reason) {
+            value = scrollTop()
+            value > 0
+        }
+        return value
     }
 
     private fun clearCookies() {

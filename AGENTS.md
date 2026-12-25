@@ -49,7 +49,8 @@ copy it into the repo or into command output. CI receives it through repository 
 | `MainActivity.kt` | activity: splash, web/offline panels, toolbar, sign-out, back handling |
 | `UrlPolicy.kt` | internal vs external vs blocked navigation; keeps OAuth hosts (`*.all-hands.dev`, github.com login paths, accounts.google.com) inside the WebView |
 | `WebController.kt` | WebView setup (cache mode, renderer priority, debugging off in release), cookie persistence, dark mode, error/reload state |
-| `PullToRefreshLayout.kt` | dependency-free pull-to-refresh: drags the WebView down only when it is at the top |
+| `PullToRefreshLayout.kt` | dependency-free pull-to-refresh: drags the WebView down only when the page proved it is at the top |
+| `PullDecision.kt` | pure intercept/refresh rules, unit tested; `ScrollProbe` is the page's answer |
 | `NetworkWatcher.kt` | `registerDefaultNetworkCallback` wrapper |
 | `RetryGate.kt` | one automatic reload per error episode |
 | `Preconnect.kt` | background DNS/TLS warm-up for the web app |
@@ -65,7 +66,10 @@ copy it into the repo or into command output. CI receives it through repository 
 
 - `WebViewFlowTest` runs against `FakeServer` (loopback HTTP), so it needs no internet: page
   load without any login screen, offline panel plus retry, sign-out clearing the site cookie,
-  and pull-to-refresh starting a new load. Every wait polls `AppStatus` with a bounded
+  and pull-to-refresh starting a new load. Pull-to-refresh asks the page first
+  (`WebController.probeScrollAt` → `elementFromPoint` + ancestor `scrollTop`), because the site
+  scrolls inside page containers and the WebView's own `scrollY` stays 0; until the probe answers
+  "at the top" the gesture belongs to the page. Every wait polls `AppStatus` with a bounded
   `awaitCondition` (100 ms interval) and the timeout message prints the state actually reached;
   there are no fixed sleeps. Buttons are clicked with `performClick()` on the main thread,
   because Espresso's coordinate click can land on the soft keyboard on API 36.
