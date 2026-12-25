@@ -44,6 +44,7 @@ class WebController(
 
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var lastUrl: String = endpoints.webUrl
+    private var errorThisLoad = false
 
     fun create(savedInstanceState: Bundle?) {
         val view = WebView(activity)
@@ -157,21 +158,33 @@ class WebController(
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 lastUrl = url ?: lastUrl
+                errorThisLoad = false
+                AppStatus.webLoadAttempts++
                 progressBar.visibility = ProgressBar.VISIBLE
-                listener.onOfflineChanged(false)
+                AppStatus.web = WebStatus.Loading
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
                 progressBar.visibility = ProgressBar.GONE
+                // Chromium finishes the load of its own error page too, so the retry panel is
+                // only dismissed when this load did not fail.
+                if (!errorThisLoad) {
+                    AppStatus.web = WebStatus.Loaded
+                    listener.onOfflineChanged(false)
+                }
             }
 
+            // Only a main-frame transport error shows the retry panel. HTTP status errors
+            // (onReceivedHttpError) still render server content and must not replace it.
             override fun onReceivedError(
                 view: WebView,
                 request: WebResourceRequest,
                 error: android.webkit.WebResourceError,
             ) {
                 if (request.isForMainFrame) {
+                    errorThisLoad = true
                     progressBar.visibility = ProgressBar.GONE
+                    AppStatus.web = WebStatus.Error(error.errorCode, error.description?.toString().orEmpty())
                     listener.onOfflineChanged(true)
                 }
             }

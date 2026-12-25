@@ -5,19 +5,16 @@ import android.content.Intent
 import android.os.SystemClock
 import android.view.View
 import android.webkit.CookieManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
-import androidx.test.espresso.action.ViewActions.click
-import androidx.test.espresso.action.ViewActions.typeText
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withId
-import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import org.hamcrest.Matchers.containsString
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -26,8 +23,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Deterministic login and WebView tests against [FakeServer]. No real network is used,
- * so this suite runs unchanged in CI with networking disabled.
+ * Deterministic login and WebView tests against [FakeServer]. No real network is used, so this
+ * suite runs unchanged with networking disabled. Every wait polls [AppStatus]; no fixed sleeps.
  */
 @RunWith(AndroidJUnit4::class)
 class LoginFlowTest {
@@ -38,119 +35,123 @@ class LoginFlowTest {
     fun setUp() {
         server = FakeServer().also { it.start() }
         clearStoredAuth()
+        AppStatus.reset()
     }
 
     @After
     fun tearDown() {
         server.close()
         clearStoredAuth()
+        AppStatus.reset()
     }
 
     @Test
     fun emptyTokenIsRejectedWithoutNetworkCall() {
-        launch().use { scenario ->
-            scenario.waitUntilView(R.id.loginContainer)
-            onView(withId(R.id.loginButton)).perform(click())
-            onView(withId(R.id.loginError))
-                .check(matches(withText(R.string.error_token_empty)))
-            assertTrue(!server.hasServed("/api/v1/users/me"))
+        launch {
+            awaitScreen(AppScreen.LOGIN)
+            click(R.id.loginButton)
+            awaitCondition("empty-token error was not shown") {
+                textOf(R.id.loginError).contains(getString(R.string.error_token_empty))
+            }
+            assertTrue("empty token must not reach the API", !server.hasServed("/api/v1/users/me"))
         }
     }
 
     @Test
     fun wrongTokenSurfaces401() {
         server.meStatus = 401
-        launch().use { scenario ->
-            scenario.waitUntilView(R.id.loginContainer)
-            onView(withId(R.id.tokenInput)).perform(typeText("sk-oh-wrong-token"))
-            onView(withId(R.id.loginButton)).perform(click())
-            onView(withId(R.id.loginError)).check(matches(withText(containsString("401"))))
+        launch {
+            awaitScreen(AppScreen.LOGIN)
+            submitToken("sk-oh-wrong-token")
+            awaitCondition("auth did not reject with 401") { AppStatus.auth == AuthStatus.Rejected(401) }
+            awaitCondition("401 text was not shown") { textOf(R.id.loginError).contains("401") }
+            onView(withId(R.id.loginError)).check(matches(isDisplayed()))
+            assertTrue("expected a validation call", server.hasServed("/api/v1/users/me"))
         }
     }
 
     @Test
     fun validTokenOpensWebView() {
-        loginAndAwaitWeb()
+        launch { loginAndAwaitWeb() }
     }
 
     @Test
     fun pageIsLoadedFromServer() {
-        loginAndAwaitWeb()
-        waitUntil("halaman tidak pernah diminta") { server.hasServed("/") }
-    }
-
-    @Test
-    fun storedTokenSkipsLoginOnRelaunch() {
-        loginAndAwaitWeb()
-        launch().use { second ->
-            second.waitUntilView(R.id.webContainer)
+        launch {
+            loginAndAwaitWeb()
+            awaitCondition("page never finished loading") { AppStatus.web == WebStatus.Loaded }
+            assertTrue("page was never requested", server.hasServed("/"))
         }
     }
 
     @Test
+    fun storedTokenSkipsLoginOnRelaunch() {
+        launch { loginAndAwaitWeb() }
+        launch { awaitScreen(AppScreen.WEB) }
+    }
+
+    @Test
     fun rotationKeepsWebScreen() {
-        launch().use { scenario ->
-            scenario.waitUntilView(R.id.loginContainer)
-            login(scenario)
-            scenario.waitUntilView(R.id.webContainer)
-            scenario.recreate()
-            scenario.waitUntilView(R.id.webContainer)
-            scenario.onActivity { activity ->
-                val container = activity.findViewById<FrameLayout>(R.id.webContainer)
-                assertTrue("WebView hilang setelah rotasi", container.childCount > 0)
-            }
+        launch {
+            awaitScreen(AppScreen.LOGIN)
+            submitToken(VALID_TOKEN)
+            awaitScreen(AppScreen.WEB)
+            recreate()
+            awaitScreen(AppScreen.WEB)
+            awaitCondition("WebView was lost after recreation") { webViewChildCount() > 0 }
         }
     }
 
     @Test
     fun reloadWithoutServerShowsRetryPanel() {
-        launch().use { scenario ->
-            scenario.waitUntilView(R.id.loginContainer)
-            login(scenario)
-            scenario.waitUntilView(R.id.webContainer)
-            waitUntil("halaman awal tidak termuat") { server.hasServed("/") }
-
+        launch {
+            loginAndAwaitWeb()
+            awaitCondition("page never finished loading") { AppStatus.web == WebStatus.Loaded }
             server.close()
-            onView(withId(R.id.toolbarReload)).perform(click())
-            scenario.waitUntilView(R.id.offlinePanel)
-            onView(withId(R.id.offlineRetry)).check(matches(isDisplayed())).perform(click())
-            scenario.waitUntilView(R.id.offlinePanel)
+
+            click(R.id.toolbarReload)
+            awaitCondition("reload did not report a main-frame error") { AppStatus.web is WebStatus.Error }
+            awaitCondition("retry panel did not appear") { visibilityOf(R.id.offlinePanel) == View.VISIBLE }
+            onView(withId(R.id.offlineRetry)).check(matches(isDisplayed()))
+
+            val attemptsBefore = AppStatus.webLoadAttempts
+            click(R.id.offlineRetry)
+            awaitCondition("retry did not start a new load") { AppStatus.webLoadAttempts > attemptsBefore }
+            awaitCondition("retry did not fail again") { AppStatus.web is WebStatus.Error }
+            awaitCondition("retry panel did not come back") { visibilityOf(R.id.offlinePanel) == View.VISIBLE }
+        }
+    }
+
+    @Test
+    fun httpErrorKeepsServerContentAndHidesRetryPanel() {
+        server.pageStatus = 500
+        launch {
+            loginAndAwaitWeb()
+            awaitCondition("HTTP 500 page never finished loading") { AppStatus.web == WebStatus.Loaded }
+            awaitCondition("WebView was not kept for the HTTP error page") { webViewChildCount() > 0 }
+            awaitCondition("HTTP error must not show the retry panel") {
+                visibilityOf(R.id.offlinePanel) == View.GONE
+            }
         }
     }
 
     @Test
     fun logoutReturnsToLogin() {
-        launch().use { scenario ->
-            scenario.waitUntilView(R.id.loginContainer)
-            login(scenario)
-            scenario.waitUntilView(R.id.webContainer)
-            onView(withId(R.id.toolbarLogout)).perform(click())
-            scenario.waitUntilView(R.id.loginContainer)
+        launch {
+            loginAndAwaitWeb()
+            click(R.id.toolbarLogout)
+            awaitScreen(AppScreen.LOGIN)
+            awaitCondition("stale error text survived logout") { visibilityOf(R.id.loginError) == View.GONE }
         }
     }
 
-    private fun loginAndAwaitWeb() {
-        launch().use { scenario ->
-            scenario.waitUntilView(R.id.loginContainer)
-            login(scenario)
-            scenario.waitUntilView(R.id.webContainer)
-            waitUntil("validasi token tidak pernah sampai ke server") {
-                server.hasServed("/api/v1/users/me")
-            }
-            scenario.onActivity { activity ->
-                val container = activity.findViewById<FrameLayout>(R.id.webContainer)
-                assertTrue("WebView tidak dibuat", container.childCount > 0)
-            }
-        }
+    // region helpers
+
+    private fun launch(block: ActivityScenario<MainActivity>.() -> Unit) {
+        launchActivity().use { scenario -> scenario.block() }
     }
 
-    private fun login(scenario: ActivityScenario<MainActivity>) {
-        onView(withId(R.id.tokenInput)).perform(typeText("sk-oh-test-token"))
-        onView(withId(R.id.loginButton)).perform(click())
-        scenario.waitUntilView(R.id.loginContainer, visible = false)
-    }
-
-    private fun launch(): ActivityScenario<MainActivity> {
+    private fun launchActivity(): ActivityScenario<MainActivity> {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val intent = Intent(context, MainActivity::class.java).apply {
             putExtra(AppConfig.EXTRA_API_BASE, server.baseUrl)
@@ -158,6 +159,70 @@ class LoginFlowTest {
         }
         return ActivityScenario.launch(intent)
     }
+
+    private fun ActivityScenario<MainActivity>.loginAndAwaitWeb() {
+        awaitScreen(AppScreen.LOGIN)
+        submitToken(VALID_TOKEN)
+        awaitScreen(AppScreen.WEB)
+        awaitCondition("token validation never reached the fake server") {
+            server.hasServed("/api/v1/users/me")
+        }
+        awaitCondition("WebView was never created") { webViewChildCount() > 0 }
+    }
+
+    private fun ActivityScenario<MainActivity>.submitToken(token: String) {
+        onActivity { activity ->
+            activity.findViewById<EditText>(R.id.tokenInput).setText(token)
+            activity.findViewById<View>(R.id.loginButton).performClick()
+        }
+        awaitCondition("auth status never left Validating") {
+            AppStatus.auth != AuthStatus.Validating && AppStatus.auth != AuthStatus.Idle
+        }
+    }
+
+    private fun ActivityScenario<MainActivity>.click(viewId: Int) {
+        onActivity { it.findViewById<View>(viewId).performClick() }
+    }
+
+    private fun ActivityScenario<MainActivity>.awaitScreen(screen: AppScreen, timeoutMs: Long = 15_000L) {
+        awaitCondition("screen $screen was not reached", timeoutMs) { AppStatus.screen == screen }
+    }
+
+    private fun ActivityScenario<MainActivity>.awaitCondition(
+        reason: String,
+        timeoutMs: Long = 15_000L,
+        predicate: () -> Boolean,
+    ) {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (predicate()) return
+            Thread.sleep(POLL_INTERVAL_MS)
+        }
+        fail("Timeout after ${timeoutMs}ms: $reason (${AppStatus.describe()})")
+    }
+
+    private fun ActivityScenario<MainActivity>.webViewChildCount(): Int {
+        var count = 0
+        onActivity { activity ->
+            count = activity.findViewById<FrameLayout>(R.id.webContainer)?.childCount ?: 0
+        }
+        return count
+    }
+
+    private fun ActivityScenario<MainActivity>.visibilityOf(viewId: Int): Int {
+        var visibility = View.GONE
+        onActivity { visibility = it.findViewById<View>(viewId).visibility }
+        return visibility
+    }
+
+    private fun ActivityScenario<MainActivity>.textOf(viewId: Int): String {
+        var text = ""
+        onActivity { text = it.findViewById<android.widget.TextView>(viewId).text?.toString().orEmpty() }
+        return text
+    }
+
+    private fun getString(id: Int): String =
+        ApplicationProvider.getApplicationContext<Context>().getString(id)
 
     private fun clearStoredAuth() {
         ApplicationProvider.getApplicationContext<Context>()
@@ -168,28 +233,10 @@ class LoginFlowTest {
         }
     }
 
-    private fun waitUntil(reason: String, timeoutMs: Long = 10_000L, predicate: () -> Boolean) {
-        val deadline = SystemClock.uptimeMillis() + timeoutMs
-        while (SystemClock.uptimeMillis() < deadline) {
-            if (predicate()) return
-            Thread.sleep(50L)
-        }
-        fail("Timeout: $reason")
+    private companion object {
+        const val VALID_TOKEN = "sk-oh-test-token"
+        const val POLL_INTERVAL_MS = 100L
     }
 
-    private fun ActivityScenario<MainActivity>.waitUntilView(
-        viewId: Int,
-        visible: Boolean = true,
-        timeoutMs: Long = 10_000L,
-    ) {
-        waitUntil("view $viewId tidak mencapai visibilitas yang diharapkan") {
-            var matched = false
-            onActivity { activity ->
-                val view = activity.findViewById<View>(viewId)
-                val expected = if (visible) View.VISIBLE else View.GONE
-                matched = view != null && view.visibility == expected
-            }
-            matched
-        }
-    }
+    // endregion
 }

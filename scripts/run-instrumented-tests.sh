@@ -59,13 +59,13 @@ stage_token() {
     adb shell chmod 600 "$TOKEN_STAGE"
     log "token staged at $TOKEN_STAGE mode 0600"
 
-    # The app runs as a different uid and cannot read a shell-owned 0600 file, so the token
-    # is streamed over stdin into private app storage (never through argv or a temp file).
-    adb shell run-as "$PKG" sh -c "cat > $TOKEN_IN_APP" <"$host_token"
-    adb shell run-as "$PKG" chmod 600 "$TOKEN_IN_APP"
+    # `adb shell` runs with cwd `/` as the shell uid and cannot write app-private paths, so the
+    # app writes the file itself from stdin. The token never appears in argv.
+    adb shell "run-as $PKG sh -c 'cat > $TOKEN_IN_APP && chmod 600 $TOKEN_IN_APP'" <"$host_token"
+    adb shell "run-as $PKG ls -l $TOKEN_IN_APP"
 
-    staged_size=$(adb shell wc -c <"$TOKEN_STAGE" | tr -d ' \r')
-    app_size=$(adb shell run-as "$PKG" wc -c "$TOKEN_IN_APP" | tr -d ' \r')
+    staged_size=$(adb shell "wc -c < $TOKEN_STAGE" | tr -d ' \r')
+    app_size=$(adb shell "run-as $PKG stat -c %s $TOKEN_IN_APP" | tr -d ' \r')
     [ "$staged_size" = "$app_size" ] || fail "token copy mismatch: staged=$staged_size app=$app_size"
 
     adb shell rm -f "$TOKEN_STAGE"
@@ -74,8 +74,9 @@ stage_token() {
 }
 
 cleanup_token() {
+    # Best effort: the app may already be uninstalled by the Gradle cleanup task.
     adb shell rm -f "$TOKEN_STAGE" >/dev/null 2>&1 || true
-    adb shell run-as "$PKG" rm -f "$TOKEN_IN_APP" >/dev/null 2>&1 || true
+    adb shell "run-as $PKG rm -f $TOKEN_IN_APP" >/dev/null 2>&1 || true
 }
 
 scan_for_token_leaks() {

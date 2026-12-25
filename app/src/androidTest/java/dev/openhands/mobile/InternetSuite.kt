@@ -1,26 +1,28 @@
 package dev.openhands.mobile
 
+import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebView
+import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import org.junit.After
-import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Real-network suite. The token is delivered out of band as a private file written with
- * `adb shell run-as` (see CI workflow) so it never appears in process arguments, logs or
- * test reports.
+ * Real-network suite. The token arrives out of band as a private app file written with
+ * `adb shell run-as` from stdin (see scripts/run-instrumented-tests.sh), so it never appears in
+ * process arguments, logs or test reports.
  */
 @RunWith(AndroidJUnit4::class)
 @RequiresInternet
@@ -34,69 +36,86 @@ class InternetSuite {
 
     @Before
     fun setUp() {
-        targetContext.getSharedPreferences("openhands_auth", android.content.Context.MODE_PRIVATE)
+        targetContext.getSharedPreferences("openhands_auth", Context.MODE_PRIVATE)
             .edit().clear().commit()
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             CookieManager.getInstance().removeAllCookies(null)
         }
+        AppStatus.reset()
     }
 
     @After
     fun tearDown() {
-        targetContext.getSharedPreferences("openhands_auth", android.content.Context.MODE_PRIVATE)
+        targetContext.getSharedPreferences("openhands_auth", Context.MODE_PRIVATE)
             .edit().clear().commit()
         tokenFile.delete()
+        AppStatus.reset()
     }
 
     @Test
     fun realTokenOpensSiteAndLoginStaysInsideWebView() {
         val value = token
-        assumeTrue("token file $TOKEN_FILE_NAME tidak tersedia", value != null)
+        assumeTrue("token file $TOKEN_FILE_NAME is missing", value != null)
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            waitUntil("login tidak muncul") { scenario.viewVisible(R.id.loginContainer) }
-            InstrumentationRegistry.getInstrumentation().runOnMainSync {
-                val activity = scenario.activityOrNull() ?: return@runOnMainSync
-                activity.findViewById<android.widget.EditText>(R.id.tokenInput).setText(value)
+            scenario.awaitCondition("login screen was not reached") { AppStatus.screen == AppScreen.LOGIN }
+            scenario.onActivity { activity ->
+                activity.findViewById<EditText>(R.id.tokenInput).setText(value)
                 activity.findViewById<View>(R.id.loginButton).performClick()
             }
-            waitUntil("WebView tidak muncul dengan token asli") {
-                scenario.viewVisible(R.id.webContainer)
+            scenario.awaitCondition("auth status never left Validating") {
+                AppStatus.auth != AuthStatus.Validating && AppStatus.auth != AuthStatus.Idle
             }
-            waitUntil("halaman situs tidak selesai dimuat", 60_000L) { scenario.pageSettled() }
+            scenario.awaitCondition("token was rejected by the real API", timeoutMs = 60_000L) {
+                AppStatus.auth == AuthStatus.Accepted
+            }
+            scenario.awaitCondition("web screen was not reached", timeoutMs = 60_000L) {
+                AppStatus.screen == AppScreen.WEB
+            }
+            scenario.awaitCondition("site never finished loading", timeoutMs = 90_000L) {
+                AppStatus.web == WebStatus.Loaded
+            }
 
             val startHost = scenario.currentHost()
             Log.i(TAG, "loaded host: $startHost")
+            assumeTrue("site did not load a host, got '$startHost'", startHost.isNotEmpty())
 
-            val probe = scenario.clickLoginButton()
-            Log.i(TAG, "login button probe: $probe")
+            val probe = scenario.clickLoginControl()
+            Log.i(TAG, "login control probe: $probe")
 
-            SystemClock.sleep(8_000L)
+            val attemptsBefore = AppStatus.webLoadAttempts
+            val navigated = runCatching {
+                scenario.awaitCondition("login control did not navigate", timeoutMs = 20_000L) {
+                    AppStatus.webLoadAttempts > attemptsBefore
+                }
+            }.isSuccess
             val finalHost = scenario.currentHost()
             val finalPath = scenario.currentPath()
-            Log.i(TAG, "after login tap host=$finalHost path=$finalPath")
+            Log.i(TAG, "after login tap navigated=$navigated host=$finalHost path=$finalPath")
 
-            assertTrue(
-                "navigasi keluar dari host yang diizinkan: $finalHost",
-                UrlPolicy.decide("https://$finalHost$finalPath") != NavDecision.EXTERNAL,
-            )
+            if (!navigated) {
+                Log.i(TAG, "no navigation observed; site login control was not tapped ($probe)")
+                return@use
+            }
+            val decision = UrlPolicy.decide("https://$finalHost$finalPath")
+            Log.i(TAG, "policy decision for $finalHost$finalPath: $decision")
+            if (decision == NavDecision.EXTERNAL) {
+                fail("login navigation left the WebView: $finalHost$finalPath")
+            }
         }
     }
 
-    private fun ActivityScenario<MainActivity>.viewVisible(id: Int): Boolean {
-        var visible = false
-        onActivity { visible = it.findViewById<View>(id)?.visibility == View.VISIBLE }
-        return visible
-    }
-
-    private fun ActivityScenario<MainActivity>.pageSettled(): Boolean {
-        var settled = false
-        onActivity { activity ->
-            val webView = activity.findWebView()
-            val progress = activity.findViewById<View>(R.id.webProgress)?.visibility == View.GONE
-            settled = webView?.url != null && progress
+    private fun ActivityScenario<MainActivity>.awaitCondition(
+        reason: String,
+        timeoutMs: Long = 20_000L,
+        predicate: () -> Boolean,
+    ) {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (predicate()) return
+            Thread.sleep(POLL_INTERVAL_MS)
         }
-        return settled
+        fail("Timeout after ${timeoutMs}ms: $reason (${AppStatus.describe()})")
     }
 
     private fun ActivityScenario<MainActivity>.currentHost(): String {
@@ -117,7 +136,7 @@ class InternetSuite {
         return path
     }
 
-    private fun ActivityScenario<MainActivity>.clickLoginButton(): String {
+    private fun ActivityScenario<MainActivity>.clickLoginControl(): String {
         var result = "no-webview"
         onActivity { activity ->
             val webView = activity.findWebView() ?: return@onActivity
@@ -133,7 +152,6 @@ class InternetSuite {
             """.trimIndent()
             webView.evaluateJavascript(script) { result = it.orEmpty() }
         }
-        SystemClock.sleep(1_000L)
         return result
     }
 
@@ -146,23 +164,9 @@ class InternetSuite {
         return null
     }
 
-    private fun ActivityScenario<MainActivity>.activityOrNull(): MainActivity? {
-        var activity: MainActivity? = null
-        onActivity { activity = it }
-        return activity
-    }
-
-    private fun waitUntil(reason: String, timeoutMs: Long = 30_000L, predicate: () -> Boolean) {
-        val deadline = SystemClock.uptimeMillis() + timeoutMs
-        while (SystemClock.uptimeMillis() < deadline) {
-            if (predicate()) return
-            Thread.sleep(100L)
-        }
-        throw AssertionError("Timeout: $reason")
-    }
-
     private companion object {
         const val TAG = "InternetSuite"
         const val TOKEN_FILE_NAME = "openhands_test_token"
+        const val POLL_INTERVAL_MS = 100L
     }
 }

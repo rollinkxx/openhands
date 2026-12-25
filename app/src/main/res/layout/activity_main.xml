@@ -120,16 +120,23 @@
             android:layout_height="match_parent"
             android:visibility="gone">
 
-            <LinearLayout
+            <ScrollView
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center"
-                android:layout_marginStart="22dp"
-                android:layout_marginEnd="22dp"
-                android:background="@drawable/bg_card"
-                android:elevation="18dp"
-                android:orientation="vertical"
-                android:padding="24dp">
+                android:layout_height="match_parent"
+                android:fillViewport="true"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="22dp"
+                    android:layout_marginTop="32dp"
+                    android:layout_marginEnd="22dp"
+                    android:layout_marginBottom="24dp"
+                    android:background="@drawable/bg_card"
+                    android:elevation="18dp"
+                    android:orientation="vertical"
+                    android:padding="24dp">
 
                 <ImageView
                     android:layout_width="56dp"
@@ -223,7 +230,8 @@
                     android:text="@string/login_footer"
                     android:textColor="?android:attr/textColorSecondary"
                     android:textSize="11sp" />
-            </LinearLayout>
+                </LinearLayout>
+            </ScrollView>
         </dev.openhands.mobile.TiltFrameLayout>
 
         <FrameLayout

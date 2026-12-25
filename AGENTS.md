@@ -53,6 +53,7 @@ copy it into the repo or into command output. CI receives it through repository 
 | `WebController.kt` | WebView setup, cookie persistence, dark mode, error/reload state |
 | `TiltFrameLayout.kt` | 3D tilt/parallax shell (cancels own touches so WebView keeps scrolling) |
 | `OpenHandsApp.kt` | cold-start timing splits logged under `OpenHandsStartup` |
+| `AppStatus.kt` | `screen`/`auth`/`web` state (`AppScreen`, `AuthStatus`, `WebStatus`) plus `webLoadAttempts`; tests poll this instead of sleeping |
 
 ## Tests
 
@@ -62,7 +63,11 @@ copy it into the repo or into command output. CI receives it through repository 
 ```
 
 - `LoginFlowTest` runs against `FakeServer` (loopback HTTP), so it needs no internet: login
-  errors, 401 handling, web load, rotation survival, offline retry panel, logout.
+  errors, 401 handling, web load, rotation survival, offline retry panel, HTTP-500 handling and
+  logout. Every wait polls `AppStatus` with a bounded `awaitCondition` (100 ms interval) and the
+  timeout message prints the state actually reached; there are no fixed sleeps. Buttons are
+  clicked with `performClick()` on the main thread, because Espresso's coordinate click can land
+  on the soft keyboard on API 36.
 - `InternetSuite` is tagged `@RequiresInternet` and validates a real token. CI stages the token
   as a private file, never as a Gradle property or instrumentation argument:
   `printf '%s' "$OPENHANDS_TEST_TOKEN" | adb shell run-as dev.openhands.mobile sh -c 'cat > files/openhands_test_token; chmod 600 files/openhands_test_token'`.
@@ -93,3 +98,7 @@ measurement (`am start -W` + `OpenHandsStartup` logcat splits).
 - Lint must stay at 0 errors/0 warnings without a baseline; do not disable R8 or `shrinkResources` to make builds pass.
 - Debug-only extras (`debug_api_base`, `debug_web_url`) let instrumentation tests point the app
   at the loopback server; R8 strips them from release builds.
+- The retry panel is driven only by main-frame `onReceivedError`. `onPageFinished` dismisses it
+  only when that load did not fail, because Chromium also finishes its own error page.
+- targetSdk 36 enforces edge-to-edge: `MainActivity.applyWindowInsets()` consumes system bar and
+  IME insets, and the login card sits in a ScrollView so the button stays reachable.

@@ -17,8 +17,6 @@ import java.util.concurrent.Executors
 
 class MainActivity : Activity(), WebController.Listener {
 
-    private enum class Screen { SPLASH, LOGIN, WEB }
-
     private lateinit var binding: ActivityMainBinding
     private lateinit var endpoints: Endpoints
     private lateinit var tokenStore: TokenStore
@@ -29,7 +27,7 @@ class MainActivity : Activity(), WebController.Listener {
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var screen = Screen.SPLASH
+    private var screen = AppScreen.SPLASH
     private var loginInFlight = false
     private var silentCheckDone = false
 
@@ -37,6 +35,7 @@ class MainActivity : Activity(), WebController.Listener {
         super.onCreate(savedInstanceState)
         Startup.mark("activity.onCreate")
 
+        AppStatus.reset()
         endpoints = AppConfig.resolve(intent)
         tokenStore = TokenStore(this)
         authClient = AuthClient(endpoints)
@@ -44,12 +43,13 @@ class MainActivity : Activity(), WebController.Listener {
         setContentView(binding.root)
 
         controller = WebController(this, binding.webContainer, binding.webProgress, endpoints, this)
+        applyWindowInsets()
         bindUi()
         playSplashIntro()
 
         when (savedInstanceState?.getString(KEY_SCREEN)) {
-            Screen.WEB.name -> enterWeb(savedInstanceState)
-            Screen.LOGIN.name -> showScreen(Screen.LOGIN)
+            AppScreen.WEB.name -> enterWeb(savedInstanceState)
+            AppScreen.LOGIN.name -> showScreen(AppScreen.LOGIN)
             else -> openNextScreen(savedInstanceState)
         }
         Startup.markFirstFrame()
@@ -59,7 +59,7 @@ class MainActivity : Activity(), WebController.Listener {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_SCREEN, screen.name)
-        if (screen == Screen.WEB) controller.saveState(outState)
+        if (screen == AppScreen.WEB) controller.saveState(outState)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -98,16 +98,16 @@ class MainActivity : Activity(), WebController.Listener {
     private fun openNextScreen(savedInstanceState: Bundle?) {
         val token = tokenStore.load()
         if (token == null) {
-            mainHandler.postDelayed({ if (screen == Screen.SPLASH) showScreen(Screen.LOGIN) }, SPLASH_MIN_MS)
+            mainHandler.postDelayed({ if (screen == AppScreen.SPLASH) showScreen(AppScreen.LOGIN) }, SPLASH_MIN_MS)
         } else {
-            mainHandler.postDelayed({ if (screen == Screen.SPLASH) enterWeb(savedInstanceState) }, SPLASH_MIN_MS)
+            mainHandler.postDelayed({ if (screen == AppScreen.SPLASH) enterWeb(savedInstanceState) }, SPLASH_MIN_MS)
             silentValidate(token)
         }
     }
 
     private fun enterWeb(savedInstanceState: Bundle?) {
-        val wasSplash = screen == Screen.SPLASH
-        showScreen(Screen.WEB)
+        val wasSplash = screen == AppScreen.SPLASH
+        showScreen(AppScreen.WEB)
         if (wasSplash) controller.create(savedInstanceState)
         if (!silentCheckDone) {
             silentCheckDone = true
@@ -115,17 +115,20 @@ class MainActivity : Activity(), WebController.Listener {
         }
     }
 
-    private fun showScreen(target: Screen) {
+    private fun showScreen(target: AppScreen) {
         screen = target
-        binding.splashContainer.visibility = if (target == Screen.SPLASH) View.VISIBLE else View.GONE
-        binding.loginContainer.visibility = if (target == Screen.LOGIN) View.VISIBLE else View.GONE
-        binding.webContainer.visibility = if (target == Screen.WEB) View.VISIBLE else View.GONE
-        binding.topBar.visibility = if (target == Screen.WEB) View.VISIBLE else View.GONE
-        if (target == Screen.LOGIN && !loginInFlight) binding.loginProgress.visibility = View.GONE
-        if (target != Screen.SPLASH) binding.splashContainer.animate().cancel()
+        AppStatus.screen = target
+        binding.splashContainer.visibility = if (target == AppScreen.SPLASH) View.VISIBLE else View.GONE
+        binding.loginContainer.visibility = if (target == AppScreen.LOGIN) View.VISIBLE else View.GONE
+        binding.webContainer.visibility = if (target == AppScreen.WEB) View.VISIBLE else View.GONE
+        binding.topBar.visibility = if (target == AppScreen.WEB) View.VISIBLE else View.GONE
+        if (target == AppScreen.LOGIN && !loginInFlight) binding.loginProgress.visibility = View.GONE
+        if (target != AppScreen.SPLASH) binding.splashContainer.animate().cancel()
     }
 
     private fun logout() {
+        AppStatus.auth = AuthStatus.Idle
+        AppStatus.web = WebStatus.Idle
         tokenStore.clear()
         CookieManager.getInstance().removeAllCookies(null)
         CookieManager.getInstance().flush()
@@ -133,7 +136,7 @@ class MainActivity : Activity(), WebController.Listener {
         silentCheckDone = false
         binding.tokenInput.text?.clear()
         setError(null)
-        showScreen(Screen.LOGIN)
+        showScreen(AppScreen.LOGIN)
     }
 
     // endregion
@@ -164,6 +167,7 @@ class MainActivity : Activity(), WebController.Listener {
 
     private fun validate(token: String) {
         loginInFlight = true
+        AppStatus.auth = AuthStatus.Validating
         setError(null)
         binding.loginProgress.visibility = View.VISIBLE
         binding.loginButton.isEnabled = false
@@ -183,6 +187,7 @@ class MainActivity : Activity(), WebController.Listener {
 
         when (result) {
             AuthResult.Valid -> {
+                AppStatus.auth = AuthStatus.Accepted
                 limiter.onSuccess()
                 tokenStore.save(token)
                 binding.tokenInput.text?.clear()
@@ -190,11 +195,18 @@ class MainActivity : Activity(), WebController.Listener {
                 enterWeb(null)
             }
             AuthResult.Unauthorized -> {
+                AppStatus.auth = AuthStatus.Rejected(401)
                 limiter.onFailure(System.currentTimeMillis())
                 setError(getString(R.string.error_token_invalid))
             }
-            is AuthResult.HttpError -> setError(getString(R.string.error_server, result.code))
-            AuthResult.NetworkError -> setError(getString(R.string.error_network))
+            is AuthResult.HttpError -> {
+                AppStatus.auth = AuthStatus.Rejected(result.code)
+                setError(getString(R.string.error_server, result.code))
+            }
+            AuthResult.NetworkError -> {
+                AppStatus.auth = AuthStatus.NetworkError
+                setError(getString(R.string.error_network))
+            }
         }
     }
 
@@ -204,9 +216,10 @@ class MainActivity : Activity(), WebController.Listener {
             val result = authClient.validate(token)
             mainHandler.post {
                 if (result == AuthResult.Unauthorized) {
+                    AppStatus.auth = AuthStatus.Rejected(401)
                     tokenStore.clear()
                     controller.destroy()
-                    showScreen(Screen.LOGIN)
+                    showScreen(AppScreen.LOGIN)
                     setError(getString(R.string.error_session_expired))
                 }
             }
@@ -219,6 +232,30 @@ class MainActivity : Activity(), WebController.Listener {
     }
 
     // endregion
+
+    /**
+     * targetSdk 36 enforces edge-to-edge, so the system bars and the keyboard overlap the
+     * content unless the insets are consumed here.
+     */
+    private fun applyWindowInsets() {
+        binding.root.setOnApplyWindowInsetsListener { view, insets ->
+            val top: Int
+            val bottom: Int
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+                top = bars.top
+                bottom = maxOf(bars.bottom, insets.getInsets(android.view.WindowInsets.Type.ime()).bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                top = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION")
+                bottom = insets.systemWindowInsetBottom
+            }
+            view.setPadding(0, top, 0, bottom)
+            insets
+        }
+        binding.root.requestApplyInsets()
+    }
 
     // region splash
 
@@ -305,12 +342,12 @@ class MainActivity : Activity(), WebController.Listener {
 
     /** @return true when the WebView consumed the back press. */
     private fun handleBack(): Boolean {
-        if (screen == Screen.WEB && controller.canGoBack()) {
+        if (screen == AppScreen.WEB && controller.canGoBack()) {
             controller.goBack()
             return true
         }
-        if (screen == Screen.WEB) {
-            showScreen(Screen.LOGIN)
+        if (screen == AppScreen.WEB) {
+            showScreen(AppScreen.LOGIN)
             return true
         }
         return false

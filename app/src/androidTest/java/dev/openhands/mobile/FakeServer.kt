@@ -22,6 +22,7 @@ class FakeServer : Closeable {
     val baseUrl: String get() = "http://127.0.0.1:$port"
 
     @Volatile var meStatus: Int = 200
+    @Volatile var pageStatus: Int = 200
     @Volatile var pageHtml: String = DEFAULT_PAGE
 
     val requestPaths = CopyOnWriteArrayList<String>()
@@ -57,7 +58,8 @@ class FakeServer : Closeable {
                     Triple("200 OK", "{\"user_version\":1}", "application/json")
                 path.startsWith("/api/v1/users/me") ->
                     Triple("401 Unauthorized", "{\"error\":\"invalid\"}", "application/json")
-                else -> Triple("200 OK", pageHtml, "text/html; charset=utf-8")
+                pageStatus == 200 -> Triple("200 OK", pageHtml, "text/html; charset=utf-8")
+                else -> Triple("$pageStatus Error", "<html><body>error</body></html>", "text/html; charset=utf-8")
             }
             val bytes = body.toByteArray(Charsets.UTF_8)
             val header = "HTTP/1.1 $status\r\n" +
