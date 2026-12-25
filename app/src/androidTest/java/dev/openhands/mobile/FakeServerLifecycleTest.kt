@@ -115,6 +115,6 @@ class FakeServerLifecycleTest {
 
     private companion object {
         const val SETTLE_MS = 300L
-        const val ROUNDS = 20
+        const val ROUNDS = 60
     }
 }
