@@ -94,6 +94,16 @@ class FakeServer : Closeable {
                 "</style></head><body><div id=\"wrapper\"><div id=\"inner\">" +
                 "<h1>Percakapan lama</h1></div></div></body></html>"
 
+        const val DARK_PAGE =
+            "<!doctype html><html><head><title>Gelap</title></head>" +
+                "<body style=\"margin:0;background:#181818;color:#eee\">" +
+                "<h1>Percakapan gelap</h1></body></html>"
+
+        const val LIGHT_PAGE =
+            "<!doctype html><html><head><title>Terang</title></head>" +
+                "<body style=\"margin:0;background:#f5f5f5;color:#111\">" +
+                "<h1>Percakapan terang</h1></body></html>"
+
         const val DEFAULT_PAGE =
             "<!doctype html><html><head><title>Uji</title></head>" +
                 "<body><h1 id=\"page-title\">Halaman uji lokal</h1></body></html>"

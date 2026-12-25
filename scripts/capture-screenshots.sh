@@ -37,7 +37,7 @@ adb shell am instrument -w \
 instrument_rc=${PIPESTATUS[0]}
 set -e
 
-for name in splash web offline; do
+for name in splash web offline header-dark header-light; do
     if adb shell "run-as $PKG ls files/screenshots/$name.png" >/dev/null 2>&1; then
         adb exec-out "run-as $PKG cat files/screenshots/$name.png" >"$OUT_DIR/$name.png"
         log "pulled $OUT_DIR/$name.png ($(stat -c %s "$OUT_DIR/$name.png") bytes)"

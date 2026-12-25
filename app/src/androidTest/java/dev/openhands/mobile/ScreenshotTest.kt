@@ -128,6 +128,42 @@ class ScreenshotTest {
         }
     }
 
+    /** The header must follow the page surface; these two frames are the evidence. */
+    @Test
+    fun headerDark() {
+        captureHeader("header-dark", FakeServer.DARK_PAGE)
+    }
+
+    @Test
+    fun headerLight() {
+        captureHeader("header-light", FakeServer.LIGHT_PAGE)
+    }
+
+    private fun captureHeader(name: String, page: String) {
+        val fake = FakeServer().also {
+            it.pageHtml = page
+            it.start()
+            server = it
+        }
+        val intent = Intent(context, MainActivity::class.java).apply {
+            putExtra(AppConfig.EXTRA_API_BASE, fake.baseUrl)
+            putExtra(AppConfig.EXTRA_WEB_URL, fake.baseUrl + "/")
+        }
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            scenario.awaitCondition("fixture page was not loaded") { AppStatus.web == WebStatus.Loaded }
+            scenario.awaitCondition("header colour was not applied") {
+                var applied = false
+                scenario.onActivity { activity ->
+                    applied = activity.findViewById<View>(R.id.topBar).background is
+                        android.graphics.drawable.ColorDrawable
+                }
+                applied
+            }
+            scenario.awaitDeferredFrame()
+            Screenshots.capture(name)
+        }
+    }
+
     private fun clearCookies() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             CookieManager.getInstance().removeAllCookies(null)
