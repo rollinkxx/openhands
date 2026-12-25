@@ -283,19 +283,32 @@ class WebController(
      * page without content. Values land in AppStatus and in logcat under OpenHandsWebDiag.
      */
     private fun probePage(view: WebView, stage: String) {
-        AppStatus.webFinalUrl = view.url ?: AppStatus.webFinalUrl
-        view.evaluateJavascript(PROBE_JS) { raw ->
-            val json = runCatching { JSONObject(raw) }.getOrNull()
-            val title = json?.optString("t").orEmpty()
-            val textLength = json?.optInt("n", -1) ?: -1
-            val href = json?.optString("u").orEmpty().ifEmpty { view.url.orEmpty() }
-            AppStatus.webFinalUrl = href
-            AppStatus.webTitle = title
-            AppStatus.webTextLength = textLength
-            Log.i(
-                "OpenHandsWebDiag",
-                "stage=$stage url=$href title=$title textLength=$textLength",
-            )
+        // evaluateJavascript must run on the thread that owns the WebView.
+        view.post {
+            val currentUrl = view.url ?: AppStatus.webFinalUrl
+            AppStatus.webFinalUrl = currentUrl
+            view.evaluateJavascript(PROBE_JS) { raw ->
+                val json = runCatching { JSONObject(raw) }.getOrElse { error ->
+                    Log.w(
+                        "OpenHandsWebDiag",
+                        "probe parse failed stage=$stage raw=$raw error=${error.message}",
+                    )
+                    null
+                }
+                val title = json?.optString("t").orEmpty()
+                val textLength = json?.optInt("n", -1) ?: -1
+                val href = json?.optString("u").orEmpty().ifEmpty { currentUrl.orEmpty() }
+                AppStatus.webFinalUrl = href
+                AppStatus.webTitle = title
+                AppStatus.webTextLength = textLength
+                Log.i(
+                    "OpenHandsWebDiag",
+                    "stage=$stage url=$href title=$title textLength=$textLength raw=$raw",
+                )
+                if (textLength < 0) {
+                    Log.w("OpenHandsWebDiag", "probe returned no body text stage=$stage raw=$raw")
+                }
+            }
         }
     }
 

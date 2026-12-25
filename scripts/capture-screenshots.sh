@@ -58,7 +58,7 @@ adb shell am instrument -w \
 instrument_rc=${PIPESTATUS[0]}
 set -e
 
-for name in login web offline; do
+for name in splash login web fixture_web offline; do
     if adb shell "run-as $PKG ls files/screenshots/$name.png" >/dev/null 2>&1; then
         adb exec-out "run-as $PKG cat files/screenshots/$name.png" >"$OUT_DIR/$name.png"
         log "pulled $OUT_DIR/$name.png ($(stat -c %s "$OUT_DIR/$name.png") bytes)"
@@ -81,8 +81,8 @@ fi
 
 [ "$instrument_rc" -eq 0 ] || { cat instrument.txt; fail "ScreenshotTest failed (exit $instrument_rc)"; }
 
-# ScreenshotTest already rejects flat frames; here only presence and a sane size are checked.
-for name in login offline; do
+# ScreenshotTest already rejects uniform frames; here only presence and a sane size are checked.
+for name in splash login fixture_web offline; do
     [ -s "$OUT_DIR/$name.png" ] || fail "screenshot $name.png was not captured"
     size=$(stat -c %s "$OUT_DIR/$name.png")
     [ "$size" -ge 2000 ] || fail "screenshot $name.png is too small ($size bytes)"

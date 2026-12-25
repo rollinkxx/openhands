@@ -9,12 +9,18 @@ import android.webkit.CookieManager
 import android.widget.EditText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -24,6 +30,9 @@ import org.junit.runner.RunWith
 /**
  * Captures layout screenshots for review. Run with
  * `am instrument -w -e screenshots true -e class dev.openhands.mobile.ScreenshotTest ...`.
+ *
+ * Name scheme: `splash.png` and `login.png` document the app chrome, `web.png` is only written
+ * for the real site, and anything produced against FakeServer is prefixed `fixture_`.
  */
 @RunWith(AndroidJUnit4::class)
 @ScreenshotOnly
@@ -34,29 +43,32 @@ class ScreenshotTest {
 
     @Before
     fun setUp() {
-        context.getSharedPreferences("openhands_auth", Context.MODE_PRIVATE).edit().clear().commit()
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            CookieManager.getInstance().removeAllCookies(null)
-        }
+        clearAuth()
         AppStatus.reset()
     }
 
     @After
     fun tearDown() {
         server?.close()
-        context.getSharedPreferences("openhands_auth", Context.MODE_PRIVATE).edit().clear().commit()
+        clearAuth()
         AppStatus.reset()
     }
 
     @Test
-    fun loginAndRealSite() {
+    fun splashLoginAndRealSite() {
         val tokenFile = File(context.filesDir, TOKEN_FILE)
         val token = tokenFile.takeIf { it.isFile }?.readText()?.trim()
         assumeTrue("token file $TOKEN_FILE is missing", !token.isNullOrEmpty())
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            // The splash is gone after SPLASH_MIN_MS, so this must not wait for LOGIN first.
+            scenario.onActivity { Screenshots.capture("splash") }
+
             scenario.awaitCondition("login screen was not reached") { AppStatus.screen == AppScreen.LOGIN }
+            onView(withId(R.id.tokenInput)).check(matches(isDisplayed()))
+            onView(withId(R.id.loginButton)).check(matches(isDisplayed()))
             Screenshots.capture("login")
+
             scenario.onActivity { activity ->
                 activity.findViewById<EditText>(R.id.tokenInput).setText(token)
                 activity.findViewById<View>(R.id.loginButton).performClick()
@@ -70,29 +82,30 @@ class ScreenshotTest {
             scenario.awaitCondition("real site did not finish loading", timeoutMs = 90_000L) {
                 AppStatus.web == WebStatus.Loaded
             }
-            // onPageCommitVisible plus one deferred frame, so the shot is not the old surface.
             scenario.awaitCondition("renderer never committed the page", timeoutMs = 30_000L) {
                 AppStatus.webCommitVisible
             }
+            // A screenshot of the real site must provably come from the real site.
+            val finalUrl = AppStatus.webFinalUrl.orEmpty()
+            assertTrue("web screen is not on the real site: $finalUrl", finalUrl.startsWith(REAL_SITE))
+
             val textAppeared = scenario.waitForPageText(timeoutMs = 20_000L)
             Log.i(
                 "OpenHandsWebDiag",
-                "page text appeared=$textAppeared url=${AppStatus.webFinalUrl} " +
-                    "title=${AppStatus.webTitle} textLength=${AppStatus.webTextLength}",
+                "real site diagnostics: textAppeared=$textAppeared ${AppStatus.describe()}",
             )
             scenario.awaitDeferredFrame()
-            Log.i("OpenHandsWebDiag", "screenshot diagnostics: ${AppStatus.describe()}")
-            if (!Screenshots.captureBestEffort("web")) {
+            if (!Screenshots.captureFrame("web", allowUniformWithContent = true)) {
                 Log.w(
                     "OpenHandsWebDiag",
-                    "real-site frame stayed blank after commit: ${AppStatus.describe()}",
+                    "FINDING real-site frame stayed uniform with no page text: ${AppStatus.describe()}",
                 )
             }
         }
     }
 
     @Test
-    fun offlinePanel() {
+    fun fixtureWebAndOfflinePanel() {
         val fake = FakeServer().also { it.start() }
         server = fake
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -102,11 +115,17 @@ class ScreenshotTest {
         ActivityScenario.launch<MainActivity>(intent).use { scenario ->
             scenario.awaitCondition("login screen was not reached") { AppStatus.screen == AppScreen.LOGIN }
             scenario.onActivity { activity ->
-                activity.findViewById<EditText>(R.id.tokenInput).setText("sk-oh-screenshot-token")
+                activity.findViewById<EditText>(R.id.tokenInput).setText(FIXTURE_TOKEN)
                 activity.findViewById<View>(R.id.loginButton).performClick()
             }
             scenario.awaitCondition("web screen was not reached") { AppStatus.screen == AppScreen.WEB }
-            scenario.awaitCondition("fake page was not loaded") { AppStatus.web == WebStatus.Loaded }
+            scenario.awaitCondition("fixture page was not loaded") { AppStatus.web == WebStatus.Loaded }
+            scenario.awaitCondition("fixture page title was not probed") {
+                AppStatus.webTitle.isNullOrEmpty().not()
+            }
+            assertEquals("Uji", AppStatus.webTitle)
+            scenario.awaitDeferredFrame()
+            Screenshots.capture("fixture_web")
 
             fake.close()
             scenario.onActivity { it.findViewById<View>(R.id.toolbarReload).performClick() }
@@ -117,7 +136,15 @@ class ScreenshotTest {
                 }
                 AppStatus.web is WebStatus.Error && panelVisible
             }
+            scenario.awaitDeferredFrame()
             Screenshots.capture("offline")
+        }
+    }
+
+    private fun clearAuth() {
+        context.getSharedPreferences("openhands_auth", Context.MODE_PRIVATE).edit().clear().commit()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            CookieManager.getInstance().removeAllCookies(null)
         }
     }
 
@@ -159,6 +186,8 @@ class ScreenshotTest {
 
     private companion object {
         const val TOKEN_FILE = "openhands_test_token"
+        const val REAL_SITE = "https://app.all-hands.dev"
+        const val FIXTURE_TOKEN = "sk-oh-fixture-token"
         const val POLL_INTERVAL_MS = 100L
     }
 }
