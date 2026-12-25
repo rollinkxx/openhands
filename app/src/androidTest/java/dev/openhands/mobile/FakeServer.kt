@@ -1,0 +1,94 @@
+package dev.openhands.mobile
+
+import java.io.BufferedReader
+import java.io.Closeable
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+
+/**
+ * Minimal HTTP/1.1 server on the loopback interface so instrumentation tests never
+ * touch the real network.
+ */
+class FakeServer : Closeable {
+
+    private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    private val pool = Executors.newCachedThreadPool()
+
+    val port: Int get() = server.localPort
+    val baseUrl: String get() = "http://127.0.0.1:$port"
+
+    @Volatile var meStatus: Int = 200
+    @Volatile var pageStatus: Int = 200
+    @Volatile var pageHtml: String = DEFAULT_PAGE
+
+    val requestPaths = CopyOnWriteArrayList<String>()
+
+    fun start() {
+        pool.execute {
+            while (!server.isClosed) {
+                val socket = try {
+                    server.accept()
+                } catch (e: Exception) {
+                    break
+                }
+                pool.execute { handle(socket) }
+            }
+        }
+    }
+
+    fun hasServed(pathPrefix: String): Boolean = requestPaths.any { it.startsWith(pathPrefix) }
+
+    private fun handle(socket: Socket) {
+        // The WebView aborts requests on reload or navigation and closes the socket early, and an
+        // uncaught exception in a pool thread would kill the instrumented process.
+        runCatching { serve(socket) }
+        runCatching { socket.close() }
+    }
+
+    private fun serve(socket: Socket) {
+        socket.use {
+            val reader = BufferedReader(InputStreamReader(it.getInputStream(), Charsets.US_ASCII))
+            val requestLine = reader.readLine() ?: return
+            val path = requestLine.split(' ').getOrElse(1) { "/" }
+            requestPaths += path
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isEmpty()) break
+            }
+
+            val (status, body, contentType) = when {
+                path.startsWith("/api/v1/users/me") && meStatus == 200 ->
+                    Triple("200 OK", "{\"user_version\":1}", "application/json")
+                path.startsWith("/api/v1/users/me") ->
+                    Triple("401 Unauthorized", "{\"error\":\"invalid\"}", "application/json")
+                pageStatus == 200 -> Triple("200 OK", pageHtml, "text/html; charset=utf-8")
+                else -> Triple("$pageStatus Error", "<html><body>error</body></html>", "text/html; charset=utf-8")
+            }
+            val bytes = body.toByteArray(Charsets.UTF_8)
+            val header = "HTTP/1.1 $status\r\n" +
+                "Content-Type: $contentType\r\n" +
+                "Content-Length: ${bytes.size}\r\n" +
+                "Connection: close\r\n\r\n"
+            it.getOutputStream().apply {
+                write(header.toByteArray(Charsets.US_ASCII))
+                write(bytes)
+                flush()
+            }
+        }
+    }
+
+    override fun close() {
+        runCatching { server.close() }
+        pool.shutdownNow()
+    }
+
+    companion object {
+        const val DEFAULT_PAGE =
+            "<!doctype html><html><head><title>Uji</title></head>" +
+                "<body><h1 id=\"page-title\">Halaman uji lokal</h1></body></html>"
+    }
+}
