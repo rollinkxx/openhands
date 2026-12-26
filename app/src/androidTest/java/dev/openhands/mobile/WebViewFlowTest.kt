@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.webkit.CookieManager
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -49,6 +50,28 @@ class WebViewFlowTest {
             assertEquals("Uji", AppStatus.webTitle)
             assertTrue("page text was not probed", AppStatus.webTextLength > 0)
             assertTrue("server never served the page", fake.hasServed("/"))
+        }
+    }
+
+    /**
+     * v1.1.4 regression: pausing the activity while the first page was still loading called
+     * WebView.pauseTimers(), which also stops parsing, and the page never reached Loaded. The
+     * activity must not touch the timers of a page that has not finished loading.
+     */
+    @Test
+    fun pageStillLoadsAfterBackgroundingWhileLoading() {
+        val fake = startServer()
+        fake.bodyDelayMs = 1_500
+        ActivityScenario.launch<MainActivity>(intentFor(fake)).use { scenario ->
+            scenario.awaitCondition("page never started loading") {
+                AppStatus.web == WebStatus.Loading
+            }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            Thread.sleep(2_000)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            scenario.awaitCondition("page did not finish loading after the activity came back") {
+                AppStatus.web == WebStatus.Loaded
+            }
         }
     }
 

@@ -32,6 +32,9 @@ class FakeServer : Closeable {
     @Volatile var pageStatus: Int = 200
     @Volatile var pageHtml: String = DEFAULT_PAGE
 
+    /** Milliseconds to wait after the headers before the body is written. */
+    @Volatile var bodyDelayMs: Long = 0
+
     val requestPaths = CopyOnWriteArrayList<String>()
 
     /** One entry per request, with the Cookie header the client sent (null when absent). */
@@ -99,6 +102,10 @@ class FakeServer : Closeable {
                 "Connection: close\r\n\r\n"
             it.getOutputStream().apply {
                 write(header.toByteArray(Charsets.US_ASCII))
+                flush()
+                // A slow body keeps the page in the Loading state long enough for a test to
+                // background the activity mid-load.
+                if (bodyDelayMs > 0) Thread.sleep(bodyDelayMs)
                 write(bytes)
                 flush()
             }
