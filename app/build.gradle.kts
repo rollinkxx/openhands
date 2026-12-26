@@ -131,6 +131,17 @@ kotlin {
     }
 }
 
+// The forensic audit unit tests assert the correct behaviour of known bugs, so they fail by
+// design. They run only when -PauditTests is passed (the audit workflow does that); the regular
+// matrix keeps them out of testDebugUnitTest.
+tasks.withType<Test>().configureEach {
+    if (!project.hasProperty("auditTests")) {
+        filter {
+            excludeTestsMatching("dev.openhands.mobile.SurfacePaletteAlphaAuditTest")
+        }
+    }
+}
+
 dependencies {
     testImplementation("junit:junit:4.13.2")
 

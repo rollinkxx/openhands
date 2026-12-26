@@ -35,7 +35,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run SurfacePalette alpha audit (T12)
-        run: ./gradlew testDebugUnitTest --tests "dev.openhands.mobile.SurfacePaletteAlphaAuditTest" --console=plain
+        run: ./gradlew testDebugUnitTest -PauditTests --tests "dev.openhands.mobile.SurfacePaletteAlphaAuditTest" --console=plain
 
       - name: Upload unit results
         if: always()
