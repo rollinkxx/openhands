@@ -137,9 +137,9 @@ class PullDecisionTest {
 
     @Test
     fun aPullMustBeOneAndAHalfTimesMoreVerticalThanHorizontal() {
-        assertTrue(PullDecision.isVerticalPull(dy = 150f, dx = 100f))
-        assertFalse(PullDecision.isVerticalPull(dy = 150f, dx = 101f))
-        assertTrue(PullDecision.isVerticalPull(dy = 150f, dx = -100f))
+        assertTrue(PullDecision.isVerticalPull(dy = 151f, dx = 100f))
+        assertFalse(PullDecision.isVerticalPull(dy = 150f, dx = 100f))
+        assertTrue(PullDecision.isVerticalPull(dy = 151f, dx = -100f))
         assertFalse(PullDecision.isVerticalPull(dy = 10f, dx = 100f))
     }
 
