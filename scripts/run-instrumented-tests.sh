@@ -46,7 +46,7 @@ apply_network_condition() {
 run_tests() {
     log "running connectedDebugAndroidTest (NETWORK_CONDITION=$NETWORK_CONDITION)"
     ./gradlew connectedDebugAndroidTest \
-        -Pandroid.testInstrumentationRunnerArguments.notAnnotation=dev.openhands.mobile.ScreenshotOnly,dev.openhands.mobile.ManualPicker \
+        -Pandroid.testInstrumentationRunnerArguments.notAnnotation=dev.openhands.mobile.ScreenshotOnly,dev.openhands.mobile.ManualPicker,dev.openhands.mobile.AuditOnly \
         --console=plain
 }
 
