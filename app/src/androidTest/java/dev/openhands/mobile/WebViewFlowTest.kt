@@ -209,6 +209,117 @@ class WebViewFlowTest {
         }
     }
 
+    /** A pull that starts in the header area, at the top of the page, must refresh. */
+    @Test
+    fun pullFromTheHeaderAtTheTopReloads() {
+        val fake = startServer()
+        ActivityScenario.launch<MainActivity>(intentFor(fake)).use { scenario ->
+            scenario.awaitCondition("page did not load") { AppStatus.web == WebStatus.Loaded }
+            assertEquals("page was not at the top", 0, scenario.scrollTop())
+
+            val loadsBefore = AppStatus.webLoadAttempts
+            val bounds = scenario.pullLayoutBounds()
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            val x = bounds.left + bounds.width / 2
+            val startY = bounds.top + (bounds.height * 0.15f).toInt()
+            val endY = startY + (bounds.height * 0.5f).toInt()
+            device.swipe(x, startY, x, endY, SWIPE_STEPS)
+
+            scenario.awaitCondition("a header pull at the top did not reload") {
+                AppStatus.webLoadAttempts > loadsBefore
+            }
+        }
+    }
+
+    /** A pull that starts in the middle of the page must never refresh, even at the top. */
+    @Test
+    fun pullFromTheMiddleAtTheTopDoesNotReload() {
+        val fake = startServer()
+        ActivityScenario.launch<MainActivity>(intentFor(fake)).use { scenario ->
+            scenario.awaitCondition("page did not load") { AppStatus.web == WebStatus.Loaded }
+            assertEquals("page was not at the top", 0, scenario.scrollTop())
+
+            val loadsBefore = AppStatus.webLoadAttempts
+            val bounds = scenario.pullLayoutBounds()
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            val x = bounds.left + bounds.width / 2
+            val startY = bounds.top + (bounds.height * 0.6f).toInt()
+            val endY = startY + (bounds.height * 0.35f).toInt()
+            device.swipe(x, startY, x, endY, SWIPE_STEPS)
+
+            assertNoReloadWithin(loadsBefore, "a pull from the middle reloaded the page")
+        }
+    }
+
+    /** A horizontal swipe in the header area must not refresh. */
+    @Test
+    fun horizontalSwipeInTheHeaderDoesNotReload() {
+        val fake = startServer()
+        ActivityScenario.launch<MainActivity>(intentFor(fake)).use { scenario ->
+            scenario.awaitCondition("page did not load") { AppStatus.web == WebStatus.Loaded }
+            assertEquals("page was not at the top", 0, scenario.scrollTop())
+
+            val loadsBefore = AppStatus.webLoadAttempts
+            val bounds = scenario.pullLayoutBounds()
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            val y = bounds.top + (bounds.height * 0.15f).toInt()
+            val startX = bounds.left + (bounds.width * 0.2f).toInt()
+            val endX = bounds.left + (bounds.width * 0.8f).toInt()
+            device.swipe(startX, y, endX, y, SWIPE_STEPS)
+
+            assertNoReloadWithin(loadsBefore, "a horizontal swipe in the header reloaded the page")
+        }
+    }
+
+    /** A header pull shorter than the 96dp trigger must not refresh. */
+    @Test
+    fun shortPullFromTheHeaderDoesNotReload() {
+        val fake = startServer()
+        ActivityScenario.launch<MainActivity>(intentFor(fake)).use { scenario ->
+            scenario.awaitCondition("page did not load") { AppStatus.web == WebStatus.Loaded }
+            assertEquals("page was not at the top", 0, scenario.scrollTop())
+
+            val loadsBefore = AppStatus.webLoadAttempts
+            val bounds = scenario.pullLayoutBounds()
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            val x = bounds.left + bounds.width / 2
+            val startY = bounds.top + (bounds.height * 0.15f).toInt()
+            val endY = startY + (40f * context.resources.displayMetrics.density).toInt()
+            device.swipe(x, startY, x, endY, SWIPE_STEPS)
+
+            assertNoReloadWithin(loadsBefore, "a 40dp header pull reloaded the page")
+        }
+    }
+
+    /** A header pull while the page is already scrolled must not refresh. */
+    @Test
+    fun pullFromTheHeaderWhenScrolledDoesNotReload() {
+        val fake = startServer()
+        fake.pageHtml = FakeServer.DEEP_SCROLL_PAGE
+        ActivityScenario.launch<MainActivity>(intentFor(fake, path = "/deep")).use { scenario ->
+            scenario.awaitCondition("page did not load") { AppStatus.web == WebStatus.Loaded }
+            scenario.awaitCondition("page title was not probed") { !AppStatus.webTitle.isNullOrEmpty() }
+
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            val width = device.displayWidth
+            val height = device.displayHeight
+
+            // Finger up: scroll the inner container down.
+            device.swipe(width / 2, (height * 0.75f).toInt(), width / 2, (height * 0.35f).toInt(), SWIPE_STEPS)
+            val scrolledTo = scenario.awaitScrollTop("container did not scroll")
+            assertTrue("container did not scroll: scrollTop=$scrolledTo", scrolledTo > 0)
+
+            val loadsBefore = AppStatus.webLoadAttempts
+            val bounds = scenario.pullLayoutBounds()
+            val x = bounds.left + bounds.width / 2
+            val startY = bounds.top + (bounds.height * 0.15f).toInt()
+            val endY = startY + (bounds.height * 0.5f).toInt()
+            device.swipe(x, startY, x, endY, SWIPE_STEPS)
+
+            assertNoReloadWithin(loadsBefore, "a header pull while scrolled reloaded the page")
+        }
+    }
+
     private fun startServer(): FakeServer = FakeServer().also {
         it.start()
         server = it
@@ -219,6 +330,31 @@ class WebViewFlowTest {
             putExtra(AppConfig.EXTRA_API_BASE, fake.baseUrl)
             putExtra(AppConfig.EXTRA_WEB_URL, fake.baseUrl + path)
         }
+
+    private data class Bounds(val left: Int, val top: Int, val width: Int, val height: Int)
+
+    /** The pull layout's on-screen rectangle, so gestures can target the header area precisely. */
+    private fun ActivityScenario<MainActivity>.pullLayoutBounds(): Bounds {
+        var bounds = Bounds(0, 0, 0, 0)
+        onActivity { activity ->
+            val view = activity.findViewById<View>(R.id.pullToRefresh)
+            val location = IntArray(2)
+            view.getLocationOnScreen(location)
+            bounds = Bounds(location[0], location[1], view.width, view.height)
+        }
+        return bounds
+    }
+
+    /** Fails if the page reloads within [windowMs]; proves a gesture did not trigger a refresh. */
+    private fun assertNoReloadWithin(loadsBefore: Int, reason: String, windowMs: Long = 1_500L) {
+        val deadline = SystemClock.uptimeMillis() + windowMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (AppStatus.webLoadAttempts > loadsBefore) {
+                fail("$reason (loads ${AppStatus.webLoadAttempts} > $loadsBefore)")
+            }
+            Thread.sleep(POLL_INTERVAL_MS)
+        }
+    }
 
     /** Reads the page scroll position; the JS callback runs on the main thread, so wait off it. */
     private fun ActivityScenario<MainActivity>.scrollTop(): Int {

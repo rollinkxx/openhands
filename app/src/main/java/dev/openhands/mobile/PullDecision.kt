@@ -21,12 +21,30 @@ enum class ScrollProbe {
  */
 object PullDecision {
 
+    /** A pull may only begin in the top 30% of the WebView, the header area. */
+    const val HEADER_FRACTION = 0.30f
+
+    /** A pull must be at least this much more vertical than horizontal. */
+    const val VERTICAL_RATIO = 1.5f
+
+    /** True when the gesture started inside the header area of a view [viewHeight] tall. */
+    fun startsInHeader(startY: Float, viewHeight: Int): Boolean =
+        viewHeight > 0 && startY >= 0f && startY <= viewHeight * HEADER_FRACTION
+
+    /** True when the gesture is a downward pull, not a horizontal swipe. */
+    fun isVerticalPull(dy: Float, dx: Float): Boolean =
+        dy > kotlin.math.abs(dx) * VERTICAL_RATIO
+
     fun shouldIntercept(
         probe: ScrollProbe,
         webViewCanScrollUp: Boolean,
         dragDistance: Float,
         touchSlop: Float,
-    ): Boolean = probe == ScrollProbe.AT_TOP &&
+        startsInHeader: Boolean,
+        vertical: Boolean,
+    ): Boolean = startsInHeader &&
+        vertical &&
+        probe == ScrollProbe.AT_TOP &&
         !webViewCanScrollUp &&
         dragDistance > touchSlop
 

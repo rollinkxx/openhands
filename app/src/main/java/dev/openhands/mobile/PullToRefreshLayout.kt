@@ -11,9 +11,11 @@ import android.widget.ProgressBar
  * Pull-to-refresh without a dependency: drags the content down while the page is at the top and
  * calls [onRefresh] once the drag passes the trigger distance.
  *
- * The page decides whether it is at the top, because the site scrolls inside page containers and
- * the WebView's own scroll position stays 0 while a conversation is scrolled. Until [scrollProbe]
- * answers "at the top", the gesture belongs to the page.
+ * A pull only starts in the header area (the top 30% of the view) and only when the gesture is
+ * vertical, so scrolling a conversation from the middle never refreshes it. The page decides
+ * whether it is at the top, because the site scrolls inside page containers and the WebView's own
+ * scroll position stays 0 while a conversation is scrolled. Until [scrollProbe] answers "at the
+ * top", the gesture belongs to the page.
  */
 class PullToRefreshLayout @JvmOverloads constructor(
     context: Context,
@@ -26,8 +28,8 @@ class PullToRefreshLayout @JvmOverloads constructor(
     var scrollProbe: ((x: Float, y: Float, onResult: (ScrollProbe) -> Unit) -> Unit)? = null
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-    private val maxDrag = 96f * resources.displayMetrics.density
-    private val trigger = 64f * resources.displayMetrics.density
+    private val maxDrag = 144f * resources.displayMetrics.density
+    private val trigger = 96f * resources.displayMetrics.density
 
     private val indicator = ProgressBar(context).apply {
         isIndeterminate = true
@@ -35,7 +37,9 @@ class PullToRefreshLayout @JvmOverloads constructor(
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
+    private var startX = 0f
     private var startY = 0f
+    private var headerStart = false
     private var dragging = false
     private var dragDistance = 0f
     private var refreshing = false
@@ -98,25 +102,31 @@ class PullToRefreshLayout @JvmOverloads constructor(
         if (refreshing) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                startX = event.x
                 startY = event.y
+                headerStart = PullDecision.startsInHeader(event.y, height)
                 dragging = false
                 probeStarted = false
                 // A stale answer from the previous gesture must not decide this one.
                 probe = ScrollProbe.PENDING
             }
             MotionEvent.ACTION_MOVE -> {
-                val dragDistance = event.y - startY
+                val dy = event.y - startY
+                val dx = event.x - startX
+                val vertical = PullDecision.isVerticalPull(dy, dx)
                 // A tap must not run JavaScript: the probe only starts once the finger has moved
-                // past the touch slop in the pull-down direction.
-                if (!probeStarted && dragDistance > touchSlop.toFloat()) {
+                // past the touch slop as a vertical pull that began in the header area.
+                if (!probeStarted && headerStart && vertical && dy > touchSlop.toFloat()) {
                     probeStarted = true
                     startProbe(event.x, event.y)
                 }
                 val intercept = PullDecision.shouldIntercept(
                     probe = probe,
                     webViewCanScrollUp = viewTreeCanScrollUp(),
-                    dragDistance = dragDistance,
+                    dragDistance = dy,
                     touchSlop = touchSlop.toFloat(),
+                    startsInHeader = headerStart,
+                    vertical = vertical,
                 )
                 if (intercept) {
                     dragging = true
