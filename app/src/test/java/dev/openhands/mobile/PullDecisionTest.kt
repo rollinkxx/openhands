@@ -7,7 +7,7 @@ import org.junit.Test
 class PullDecisionTest {
 
     private val slop = 8f
-    private val trigger = 64f
+    private val trigger = 96f
 
     @Test
     fun interceptsOnlyWhenThePageProvedItIsAtTheTop() {
@@ -17,6 +17,8 @@ class PullDecisionTest {
                 webViewCanScrollUp = false,
                 dragDistance = 40f,
                 touchSlop = slop,
+                startsInHeader = true,
+                vertical = true,
             ),
         )
     }
@@ -29,6 +31,8 @@ class PullDecisionTest {
                 webViewCanScrollUp = false,
                 dragDistance = 400f,
                 touchSlop = slop,
+                startsInHeader = true,
+                vertical = true,
             ),
         )
     }
@@ -41,6 +45,8 @@ class PullDecisionTest {
                 webViewCanScrollUp = false,
                 dragDistance = 400f,
                 touchSlop = slop,
+                startsInHeader = true,
+                vertical = true,
             ),
         )
     }
@@ -53,6 +59,8 @@ class PullDecisionTest {
                 webViewCanScrollUp = false,
                 dragDistance = 400f,
                 touchSlop = slop,
+                startsInHeader = true,
+                vertical = true,
             ),
         )
     }
@@ -65,6 +73,8 @@ class PullDecisionTest {
                 webViewCanScrollUp = true,
                 dragDistance = 400f,
                 touchSlop = slop,
+                startsInHeader = true,
+                vertical = true,
             ),
         )
     }
@@ -77,8 +87,60 @@ class PullDecisionTest {
                 webViewCanScrollUp = false,
                 dragDistance = slop,
                 touchSlop = slop,
+                startsInHeader = true,
+                vertical = true,
             ),
         )
+    }
+
+    @Test
+    fun doesNotInterceptWhenTheGestureStartedBelowTheHeader() {
+        assertFalse(
+            PullDecision.shouldIntercept(
+                probe = ScrollProbe.AT_TOP,
+                webViewCanScrollUp = false,
+                dragDistance = 400f,
+                touchSlop = slop,
+                startsInHeader = false,
+                vertical = true,
+            ),
+        )
+    }
+
+    @Test
+    fun doesNotInterceptAHorizontalSwipe() {
+        assertFalse(
+            PullDecision.shouldIntercept(
+                probe = ScrollProbe.AT_TOP,
+                webViewCanScrollUp = false,
+                dragDistance = 400f,
+                touchSlop = slop,
+                startsInHeader = true,
+                vertical = false,
+            ),
+        )
+    }
+
+    @Test
+    fun headerAreaIsTheTopThirtyPercent() {
+        val height = 1000
+        assertTrue(PullDecision.startsInHeader(startY = 0f, viewHeight = height))
+        assertTrue(PullDecision.startsInHeader(startY = 300f, viewHeight = height))
+        assertFalse(PullDecision.startsInHeader(startY = 301f, viewHeight = height))
+        assertFalse(PullDecision.startsInHeader(startY = 600f, viewHeight = height))
+    }
+
+    @Test
+    fun headerAreaRejectsAnUnmeasuredView() {
+        assertFalse(PullDecision.startsInHeader(startY = 0f, viewHeight = 0))
+    }
+
+    @Test
+    fun aPullMustBeOneAndAHalfTimesMoreVerticalThanHorizontal() {
+        assertTrue(PullDecision.isVerticalPull(dy = 150f, dx = 100f))
+        assertFalse(PullDecision.isVerticalPull(dy = 150f, dx = 101f))
+        assertTrue(PullDecision.isVerticalPull(dy = 150f, dx = -100f))
+        assertFalse(PullDecision.isVerticalPull(dy = 10f, dx = 100f))
     }
 
     @Test
