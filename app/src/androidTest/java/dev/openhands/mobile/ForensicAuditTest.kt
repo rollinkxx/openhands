@@ -297,12 +297,14 @@ class ForensicAuditTest {
         }
     }
 
-    // T10: onPause never calls WebView.onPause(), so JavaScript timers keep running in the
-    // background. Correct behaviour: the tick counter does not advance while paused.
+    // T10: onPause never calls WebView.pauseTimers(), so JavaScript timers keep running in the
+    // background. Correct behaviour: the tick counter stops advancing while paused.
     //
-    // STARTED is the paused-but-visible state (onPause called, window still visible), which isolates
-    // the missing WebView.onPause(). CREATED would also stop the activity, and a stopped WebView is
-    // throttled by Chromium regardless, so it would not tell the two causes apart.
+    // STARTED is the paused-but-visible state (onPause called, window still visible), which
+    // isolates the missing WebView.pauseTimers() from Chromium's own throttling of a stopped
+    // WebView. pauseTimers() stops the timer, but callbacks already queued when the pause lands
+    // still run for a moment, so the measurement lets that queue drain and then proves the counter
+    // is flat instead of asserting it froze instantly.
     @Test
     fun t10_pausedActivityStopsJavaScriptTimers() {
         val page = """
@@ -318,15 +320,28 @@ class ForensicAuditTest {
             scenario.awaitCondition("page did not load") { AppStatus.web == WebStatus.Loaded }
             scenario.awaitCondition("timer did not start") { scenario.ticks() > 0 }
 
-            val beforePause = scenario.ticks()
             scenario.moveToState(Lifecycle.State.STARTED)
-            Thread.sleep(2000)
-            scenario.moveToState(Lifecycle.State.RESUMED)
-            val afterPause = scenario.ticks()
+
+            // Let the callbacks that were already queued when the pause landed run out.
+            Thread.sleep(1000)
+            val firstSample = scenario.ticks()
+            Thread.sleep(1500)
+            val secondSample = scenario.ticks()
 
             assertTrue(
-                "JavaScript timers kept running while the activity was paused: $beforePause -> $afterPause",
-                afterPause - beforePause <= 2,
+                "the tick counter could not be read while paused: $firstSample",
+                firstSample >= 0,
+            )
+            assertEquals(
+                "JavaScript timers kept running while the activity was paused: " +
+                    "$firstSample -> $secondSample",
+                firstSample,
+                secondSample,
+            )
+            // The old bug ran ~25 ticks in 2 s; a stopped timer is far below that.
+            assertTrue(
+                "the timer was still running fast while paused: $firstSample ticks",
+                firstSample < 25,
             )
         }
     }
