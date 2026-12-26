@@ -212,19 +212,26 @@ class ForensicAuditTest {
 
     // T8: recover() calls create(null), which loads the web URL, and then loads lastUrl again, so
     // the page is loaded twice. Correct behaviour: exactly one load.
+    //
+    // The page is opened at /deep so lastUrl (/deep) differs from the web URL (/); with both equal
+    // the two loadUrl calls coalesce and the double load is invisible.
     @Test
     fun t8_recoverLoadsThePageOnce() {
         val fake = startServer()
-        ActivityScenario.launch<MainActivity>(intentFor(fake)).use { scenario ->
+        ActivityScenario.launch<MainActivity>(intentFor(fake, path = "/deep")).use { scenario ->
             scenario.awaitCondition("page did not load") { AppStatus.web == WebStatus.Loaded }
-            val before = AppStatus.webLoadAttempts
+            val requestsBefore = fake.requests.count { it.path == "/" || it.path == "/deep" }
+            val attemptsBefore = AppStatus.webLoadAttempts
             scenario.onActivity { it.controller.recover() }
             Thread.sleep(2500)
-            val after = AppStatus.webLoadAttempts
+            val requestsAfter = fake.requests.count { it.path == "/" || it.path == "/deep" }
+            val attemptsAfter = AppStatus.webLoadAttempts
             assertEquals(
-                "recover() must load the page exactly once, but it started ${after - before} loads",
-                before + 1,
-                after,
+                "recover() must load the page exactly once, but the server saw " +
+                    "${requestsAfter - requestsBefore} page requests " +
+                    "(loads=${attemptsAfter - attemptsBefore})",
+                requestsBefore + 1,
+                requestsAfter,
             )
         }
     }
