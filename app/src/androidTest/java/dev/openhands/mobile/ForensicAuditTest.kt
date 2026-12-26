@@ -214,7 +214,9 @@ class ForensicAuditTest {
     // the page is loaded twice. Correct behaviour: exactly one load.
     //
     // The page is opened at /deep so lastUrl (/deep) differs from the web URL (/); with both equal
-    // the two loadUrl calls coalesce and the double load is invisible.
+    // the two loadUrl calls coalesce and the double load is invisible. The first load is cancelled
+    // before it reaches the wire, so the fake server only sees one request; the app's own load
+    // counter (onPageStarted) is what records both starts.
     @Test
     fun t8_recoverLoadsThePageOnce() {
         val fake = startServer()
@@ -227,11 +229,11 @@ class ForensicAuditTest {
             val requestsAfter = fake.requests.count { it.path == "/" || it.path == "/deep" }
             val attemptsAfter = AppStatus.webLoadAttempts
             assertEquals(
-                "recover() must load the page exactly once, but the server saw " +
-                    "${requestsAfter - requestsBefore} page requests " +
-                    "(loads=${attemptsAfter - attemptsBefore})",
-                requestsBefore + 1,
-                requestsAfter,
+                "recover() must load the page exactly once, but it started " +
+                    "${attemptsAfter - attemptsBefore} loads " +
+                    "(server page requests=${requestsAfter - requestsBefore})",
+                attemptsBefore + 1,
+                attemptsAfter,
             )
         }
     }
