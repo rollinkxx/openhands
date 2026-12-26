@@ -40,6 +40,7 @@ class PullToRefreshLayout @JvmOverloads constructor(
     private var dragDistance = 0f
     private var refreshing = false
     private var probe = ScrollProbe.FAILED
+    private var probeStarted = false
     private var probeGeneration = 0
 
     init {
@@ -99,19 +100,31 @@ class PullToRefreshLayout @JvmOverloads constructor(
             MotionEvent.ACTION_DOWN -> {
                 startY = event.y
                 dragging = false
-                startProbe(event.x, event.y)
+                probeStarted = false
+                // A stale answer from the previous gesture must not decide this one.
+                probe = ScrollProbe.PENDING
             }
             MotionEvent.ACTION_MOVE -> {
+                val dragDistance = event.y - startY
+                // A tap must not run JavaScript: the probe only starts once the finger has moved
+                // past the touch slop in the pull-down direction.
+                if (!probeStarted && dragDistance > touchSlop.toFloat()) {
+                    probeStarted = true
+                    startProbe(event.x, event.y)
+                }
                 val intercept = PullDecision.shouldIntercept(
                     probe = probe,
                     webViewCanScrollUp = viewTreeCanScrollUp(),
-                    dragDistance = event.y - startY,
+                    dragDistance = dragDistance,
                     touchSlop = touchSlop.toFloat(),
                 )
                 if (intercept) {
                     dragging = true
                     return true
                 }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                probeStarted = false
             }
         }
         return false

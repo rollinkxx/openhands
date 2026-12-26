@@ -160,7 +160,7 @@ class ScreenshotTest {
         captureHeader(
             "header-marquee",
             FakeServer.conversationPage(title = title, text = "Tampilan percakapan"),
-            expectedHeader = ConversationTitle.truncate(title),
+            expectedHeader = title,
             requireMarquee = true,
         )
     }

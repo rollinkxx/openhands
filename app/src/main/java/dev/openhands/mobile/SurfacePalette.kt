@@ -98,28 +98,77 @@ object SurfacePalette {
     }
 
     /**
-     * Reads up to four numbers out of `rgb(...)` or `rgba(...)`, in order, and pads the rest with
-     * NaN. Returns null when the value holds fewer than three, which is every other CSS colour.
+     * Reads the three colour channels plus the alpha out of `rgb(...)` or `rgba(...)`, and pads the
+     * rest with NaN. Returns null when the value holds fewer than three channels, which is every
+     * other CSS colour.
+     *
+     * Both alpha syntaxes are supported: the legacy comma form `rgba(0, 0, 0, 0.5)` and the modern
+     * slash form `rgb(0 0 0 / 50%)`, where a percentage is divided by 100.
      */
     private fun numbers(value: String): DoubleArray? {
+        val open = value.indexOf('(')
+        if (open < 0) return null
+        val close = value.indexOf(')', open + 1)
+        val inner = if (close > open) value.substring(open + 1, close) else value.substring(open + 1)
+        val slash = inner.indexOf('/')
+        val colorPart = if (slash >= 0) inner.substring(0, slash) else inner
+
         val out = doubleArrayOf(Double.NaN, Double.NaN, Double.NaN, Double.NaN)
         var count = 0
-        var index = value.indexOf('(') + 1
-        if (index <= 0) return null
-        while (index < value.length && count < out.size) {
-            val c = value[index]
+        var index = 0
+        while (index < colorPart.length && count < 3) {
+            val c = colorPart[index]
             if (c.isDigit() || c == '.' || c == '-') {
                 val start = index
-                while (index < value.length && (value[index].isDigit() || value[index] == '.' || value[index] == '-')) {
+                while (index < colorPart.length &&
+                    (colorPart[index].isDigit() || colorPart[index] == '.' || colorPart[index] == '-')
+                ) {
                     index++
                 }
-                out[count] = java.lang.Double.parseDouble(value.substring(start, index))
+                out[count] = java.lang.Double.parseDouble(colorPart.substring(start, index))
                 count++
             } else {
-                if (c == ')') break
                 index++
             }
         }
-        return if (count < 3) null else out
+        if (count < 3) return null
+
+        if (slash >= 0) {
+            out[3] = alpha(inner.substring(slash + 1))
+        } else {
+            // The legacy comma form carries the alpha as a fourth channel.
+            while (index < colorPart.length) {
+                val c = colorPart[index]
+                if (c.isDigit() || c == '.' || c == '-') {
+                    val start = index
+                    while (index < colorPart.length &&
+                        (colorPart[index].isDigit() || colorPart[index] == '.' || colorPart[index] == '-')
+                    ) {
+                        index++
+                    }
+                    out[3] = java.lang.Double.parseDouble(colorPart.substring(start, index))
+                    break
+                }
+                index++
+            }
+        }
+        return out
+    }
+
+    /** Reads the alpha after the slash, dividing a percentage such as `50%` by 100. */
+    private fun alpha(part: String): Double {
+        var index = 0
+        while (index < part.length && !(part[index].isDigit() || part[index] == '.' || part[index] == '-')) {
+            index++
+        }
+        val start = index
+        while (index < part.length &&
+            (part[index].isDigit() || part[index] == '.' || part[index] == '-')
+        ) {
+            index++
+        }
+        if (start == index) return Double.NaN
+        val number = java.lang.Double.parseDouble(part.substring(start, index))
+        return if (part.indexOf('%', index) >= 0) number / 100.0 else number
     }
 }

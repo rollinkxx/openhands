@@ -34,6 +34,11 @@ class FakeServer : Closeable {
 
     val requestPaths = CopyOnWriteArrayList<String>()
 
+    /** One entry per request, with the Cookie header the client sent (null when absent). */
+    data class RecordedRequest(val path: String, val cookie: String?)
+
+    val requests = CopyOnWriteArrayList<RecordedRequest>()
+
     fun start() {
         if (closed.get() || !started.compareAndSet(false, true)) return
         pool.execute { acceptLoop() }
@@ -71,18 +76,25 @@ class FakeServer : Closeable {
             val requestLine = reader.readLine() ?: return
             val path = requestLine.split(' ').getOrElse(1) { "/" }
             requestPaths += path
+            var cookie: String? = null
             while (true) {
                 val line = reader.readLine() ?: break
                 if (line.isEmpty()) break
+                if (line.startsWith("Cookie:", ignoreCase = true)) {
+                    cookie = line.substringAfter(':').trim()
+                }
             }
+            requests += RecordedRequest(path, cookie)
 
             val (status, body, contentType) = when {
                 pageStatus == 200 -> Triple("200 OK", pageHtml, "text/html; charset=utf-8")
                 else -> Triple("$pageStatus Error", "<html><body>error</body></html>", "text/html; charset=utf-8")
             }
             val bytes = body.toByteArray(Charsets.UTF_8)
+            // no-store keeps every load on the wire, so a reload is always observable here.
             val header = "HTTP/1.1 $status\r\n" +
                 "Content-Type: $contentType\r\n" +
+                "Cache-Control: no-store\r\n" +
                 "Content-Length: ${bytes.size}\r\n" +
                 "Connection: close\r\n\r\n"
             it.getOutputStream().apply {
