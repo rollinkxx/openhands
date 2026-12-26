@@ -44,8 +44,8 @@ pull_screenshots() {
     local prefix=$1
     local dir="$OUT/${prefix}-screenshots"
     mkdir -p "$dir"
-    for name in $(adb shell run-as "$PKG" ls files/screenshots 2>/dev/null | tr -d '\r'); do
-        adb exec-out run-as "$PKG" cat "files/screenshots/$name" > "$dir/$name" 2>/dev/null || true
+    for shot in $(adb shell run-as "$PKG" ls files/screenshots 2>/dev/null | tr -d '\r'); do
+        adb exec-out run-as "$PKG" cat "files/screenshots/$shot" > "$dir/$shot" 2>/dev/null || true
     done
     ls -l "$dir" 2>/dev/null || true
 }
@@ -68,6 +68,8 @@ run_scenario() {
 
 run_scenario scenario1 scenario1_coldLoadRealSite
 run_scenario scenario2 scenario2_backgroundWhileLoading
+run_scenario scenario3 scenario3_pauseTimersOnly
+run_scenario scenario4 scenario4_webViewOnPauseOnly
 
 log "summary"
 cat "$OUT/summary.txt" 2>/dev/null || log "no DIAG_RESULT lines captured"
