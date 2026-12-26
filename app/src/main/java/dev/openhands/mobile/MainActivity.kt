@@ -12,6 +12,7 @@ import android.text.TextUtils
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.webkit.CookieManager
+import android.webkit.WebStorage
 import android.widget.Toast
 import androidx.annotation.RequiresApi
 import dev.openhands.mobile.databinding.ActivityMainBinding
@@ -31,7 +32,7 @@ class MainActivity : Activity(), WebController.Listener {
     private var networkWatcher: NetworkWatcher? = null
 
     private var screen = AppScreen.SPLASH
-    private var shownTitle: String? = null
+    private var fullTitle: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,6 +44,8 @@ class MainActivity : Activity(), WebController.Listener {
         Startup.mark("layout inflated")
         setContentView(binding.root)
         Startup.mark("content view attached")
+        fullTitle = getString(R.string.app_name)
+        binding.toolbarTitle.contentDescription = fullTitle
 
         controller = WebController(this, binding.webContainer, binding.webProgress, endpoints, this)
         applyWindowInsets()
@@ -54,7 +57,12 @@ class MainActivity : Activity(), WebController.Listener {
             enterWeb(savedInstanceState)
         } else {
             val hold = maxOf(SPLASH_MIN_MS, AppConfig.splashMillis(intent))
-            mainHandler.postDelayed({ if (screen == AppScreen.SPLASH) enterWeb(null) }, hold)
+            mainHandler.postDelayed(
+                {
+                    if (!isFinishing && !isDestroyed && screen == AppScreen.SPLASH) enterWeb(null)
+                },
+                hold,
+            )
         }
         Startup.markFirstFrame()
         registerBackCallback()
@@ -73,6 +81,7 @@ class MainActivity : Activity(), WebController.Listener {
 
     override fun onResume() {
         super.onResume()
+        controller.onActivityResume()
         controller.setVisible(true)
         // The animation setting can change while the app is in the background.
         applyTitleMotion()
@@ -80,13 +89,26 @@ class MainActivity : Activity(), WebController.Listener {
 
     override fun onPause() {
         controller.setVisible(false)
+        controller.onActivityPause()
         super.onPause()
     }
 
     override fun onDestroy() {
+        // The splash runnable is posted on this handler; leaving it queued would enter the web
+        // screen and create a WebView on a destroyed activity.
+        mainHandler.removeCallbacksAndMessages(null)
         networkWatcher?.stop()
         controller.destroy()
         super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (controller.onRequestPermissionsResult(requestCode, grantResults)) return
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     // region screens
@@ -120,14 +142,21 @@ class MainActivity : Activity(), WebController.Listener {
 
     /**
      * "Keluar situs": the app stores no credentials, so signing out means dropping the site's
-     * session cookie and loading the site again.
+     * session cookie, its local storage and the WebView cache, then loading the site again.
+     *
+     * The reload waits for the asynchronous cookie removal, so the new request cannot carry the
+     * old session cookie.
      */
     private fun signOutOfSite() {
-        CookieManager.getInstance().removeAllCookies(null)
-        CookieManager.getInstance().flush()
-        AppStatus.web = WebStatus.Idle
-        retryGate.onLoaded()
-        controller.reload()
+        val cookies = CookieManager.getInstance()
+        cookies.removeAllCookies {
+            cookies.flush()
+            WebStorage.getInstance().deleteAllData()
+            controller.clearCache()
+            AppStatus.web = WebStatus.Idle
+            retryGate.onLoaded()
+            controller.reload()
+        }
         Toast.makeText(this, R.string.signed_out, Toast.LENGTH_SHORT).show()
     }
 
@@ -248,15 +277,14 @@ class MainActivity : Activity(), WebController.Listener {
 
     /**
      * The header names the conversation that is open. The full name goes into the content
-     * description, because the bar itself cuts long names with an ellipsis.
+     * description, and into the view itself while the marquee runs; a user who turned animations
+     * off gets the 40-character cut with an ellipsis instead.
      */
     override fun onConversationTitle(raw: String?) {
         val title = ConversationTitle.display(raw, getString(R.string.app_name))
-        val shown = ConversationTitle.truncate(title)
         // Setting the same text again restarts the marquee, so an unchanged title is left alone.
-        if (shown == shownTitle) return
-        shownTitle = shown
-        binding.toolbarTitle.text = shown
+        if (title == fullTitle) return
+        fullTitle = title
         binding.toolbarTitle.contentDescription = title
         applyTitleMotion()
     }
@@ -266,11 +294,14 @@ class MainActivity : Activity(), WebController.Listener {
      * turned animations off gets a plain ellipsis instead of a title that keeps moving.
      */
     private fun applyTitleMotion() {
+        val title = fullTitle ?: return
         val animate = Settings.Global.getFloat(
             contentResolver,
             Settings.Global.ANIMATOR_DURATION_SCALE,
             1f,
         ) != 0f
+        val text = if (animate) title else ConversationTitle.truncate(title)
+        if (binding.toolbarTitle.text.toString() != text) binding.toolbarTitle.text = text
         binding.toolbarTitle.ellipsize =
             if (animate) TextUtils.TruncateAt.MARQUEE else TextUtils.TruncateAt.END
         binding.toolbarTitle.isSelected = animate

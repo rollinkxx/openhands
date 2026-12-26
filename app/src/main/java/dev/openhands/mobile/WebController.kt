@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
@@ -11,6 +12,7 @@ import android.os.Bundle
 import android.os.Message
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -52,7 +54,9 @@ class WebController(
         private set
 
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingPermissionRequest: PermissionRequest? = null
     private var titlePolling = false
+    private var paused = false
     private var lastUrl: String = endpoints.webUrl
     private var errorThisLoad = false
 
@@ -66,10 +70,17 @@ class WebController(
         container.addView(view, 0)
         webView = view
 
-        if (savedInstanceState != null) {
-            view.restoreState(savedInstanceState)
+        // restoreState returns null when the Bundle holds no WebView state, and then nothing would
+        // ever load; fall back to the site URL in that case.
+        val restored = savedInstanceState?.let { view.restoreState(it) }
+        if (restored == null) view.loadUrl(endpoints.webUrl)
+        // pauseTimers()/resumeTimers() are global, so a WebView created after the activity resumed
+        // must clear a pause left behind by an earlier one.
+        if (paused) {
+            view.onPause()
+            view.pauseTimers()
         } else {
-            view.loadUrl(endpoints.webUrl)
+            view.resumeTimers()
         }
     }
 
@@ -95,6 +106,28 @@ class WebController(
         }
     }
 
+    /** Drops the WebView's cached responses; sign-out uses it so no page survives the session. */
+    fun clearCache() {
+        webView?.clearCache(true)
+    }
+
+    /**
+     * A paused WebView keeps running JavaScript timers, so the activity pauses it explicitly and
+     * resumes it again. The flag is kept so a WebView recreated while paused (renderer recovery)
+     * starts paused too.
+     */
+    fun onActivityPause() {
+        paused = true
+        webView?.onPause()
+        webView?.pauseTimers()
+    }
+
+    fun onActivityResume() {
+        paused = false
+        webView?.onResume()
+        webView?.resumeTimers()
+    }
+
     /**
      * The conversation name changes without a page load, so it is polled. Polling only runs while
      * the activity is resumed: a hidden WebView must not cost battery.
@@ -116,6 +149,8 @@ class WebController(
 
     fun destroy() {
         setVisible(false)
+        pendingPermissionRequest?.deny()
+        pendingPermissionRequest = null
         webView?.let {
             container.removeView(it)
             it.stopLoading()
@@ -124,6 +159,43 @@ class WebController(
             it.destroy()
         }
         webView = null
+    }
+
+    /**
+     * The page asked for the microphone. The app holds the runtime permission, so it asks the user
+     * once and forwards the answer; a denial is passed back to the page as a denial, not a crash.
+     */
+    private fun requestAudioPermission(request: PermissionRequest) {
+        if (activity.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            return
+        }
+        pendingPermissionRequest?.deny()
+        pendingPermissionRequest = request
+        activity.requestPermissions(
+            arrayOf(android.Manifest.permission.RECORD_AUDIO),
+            AUDIO_PERMISSION_REQUEST,
+        )
+    }
+
+    /** @return true when this result belongs to the microphone request. */
+    fun onRequestPermissionsResult(
+        requestCode: Int,
+        grantResults: IntArray,
+    ): Boolean {
+        if (requestCode != AUDIO_PERMISSION_REQUEST) return false
+        val request = pendingPermissionRequest ?: return true
+        pendingPermissionRequest = null
+        val granted = grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+        } else {
+            request.deny()
+        }
+        return true
     }
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
@@ -314,6 +386,17 @@ class WebController(
                 isUserGesture: Boolean,
                 resultMsg: Message,
             ): Boolean = false
+
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val wantsAudio = request.resources.any {
+                    it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                }
+                if (!wantsAudio) {
+                    request.deny()
+                    return
+                }
+                requestAudioPermission(request)
+            }
         }
 
         view.setDownloadListener { url, _, _, _, _ ->
@@ -439,6 +522,7 @@ class WebController(
 
     private companion object {
         const val FILE_CHOOSER_REQUEST = 1001
+        const val AUDIO_PERMISSION_REQUEST = 1002
 
         // Must return an object literal: a returned string is JSON-escaped by
         // evaluateJavascript and would not parse as JSON on the Kotlin side.

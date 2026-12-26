@@ -87,7 +87,7 @@ class HeaderMarqueeTest {
     @Test
     fun animationsOffKeepsTheTitleStill() {
         setAnimations(enabled = false)
-        launch(LONG_TITLE).use { scenario ->
+        launch(LONG_TITLE, ConversationTitle.truncate(LONG_TITLE)).use { scenario ->
             scenario.awaitTitleLaidOut()
             val state = scenario.titleState()
             Log.i(TAG, "animations off state: $state")
@@ -104,7 +104,10 @@ class HeaderMarqueeTest {
         }
     }
 
-    private fun launch(title: String): ActivityScenario<MainActivity> {
+    private fun launch(
+        title: String,
+        expectedText: String = title,
+    ): ActivityScenario<MainActivity> {
         val fake = FakeServer().also {
             it.pageHtml = FakeServer.conversationPage(title = title, text = "Tampilan percakapan")
             it.start()
@@ -119,7 +122,7 @@ class HeaderMarqueeTest {
         awaitCondition("header never showed the conversation name") {
             var text = ""
             scenario.onActivity { text = it.findViewById<TextView>(R.id.toolbarTitle).text.toString() }
-            text == ConversationTitle.truncate(title)
+            text == expectedText
         }
         return scenario
     }
