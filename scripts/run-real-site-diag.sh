@@ -55,6 +55,10 @@ run_scenario() {
     local method=$2
     local prefix="${VERSION}-api${API}-${name}"
     log "scenario $name ($method)"
+    # Cold cache every time: the single page app must fetch its route module from the network,
+    # which is the window the pause can break. Without this, an earlier scenario warms the cache
+    # and hides the race.
+    adb shell pm clear "$PKG" >/dev/null 2>&1 || true
     adb logcat -c || true
     adb shell am instrument -w -e screenshots true \
         -e class "dev.openhands.mobile.RealSiteLoadDiagTest#$method" \
