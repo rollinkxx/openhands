@@ -168,6 +168,28 @@ class RealSiteLoadDiagTest {
     }
 
     /**
+     * Scenario 5: background the activity during the splash, before the WebView exists, so the
+     * WebView is created while paused (the create() paused branch). Then resume and watch.
+     */
+    @Test
+    fun scenario5_backgroundDuringSplash() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            Thread.sleep(150L)
+            scenario.moveToState(Lifecycle.State.CREATED)
+            val screenWhilePaused = AppStatus.screen
+            Thread.sleep(900L)
+            val screenAfterSplashWhilePaused = AppStatus.screen
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            val loaded = await(60_000L) { AppStatus.web == WebStatus.Loaded }
+            val observed = observe(scenario, "s5", 8_000L)
+            Screenshots.captureNow("diag-s5-api$api")
+            Log.i(TAG, "DIAG_RESULT scenario=5 api=$api screenWhilePaused=$screenWhilePaused " +
+                "screenAfterSplashWhilePaused=$screenAfterSplashWhilePaused loaded=$loaded " +
+                "$observed webView=${webViewState(scenario)} ${AppStatus.describe()}")
+        }
+    }
+
+    /**
      * Samples the page for [durationMs] and returns a compact summary: the text length range and
      * the final url. A single page app that is stuck on its spinner keeps a low, flat text length.
      */

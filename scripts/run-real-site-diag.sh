@@ -74,6 +74,7 @@ run_scenario scenario1 scenario1_coldLoadRealSite
 run_scenario scenario2 scenario2_backgroundWhileLoading
 run_scenario scenario3 scenario3_pauseTimersOnly
 run_scenario scenario4 scenario4_webViewOnPauseOnly
+run_scenario scenario5 scenario5_backgroundDuringSplash
 
 log "summary"
 cat "$OUT/summary.txt" 2>/dev/null || log "no DIAG_RESULT lines captured"
