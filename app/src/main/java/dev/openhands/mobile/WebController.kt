@@ -56,7 +56,6 @@ class WebController(
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermissionRequest: PermissionRequest? = null
     private var titlePolling = false
-    private var paused = false
     private var lastUrl: String = endpoints.webUrl
     private var errorThisLoad = false
 
@@ -74,14 +73,8 @@ class WebController(
         // ever load; fall back to the site URL in that case.
         val restored = savedInstanceState?.let { view.restoreState(it) }
         if (restored == null) view.loadUrl(endpoints.webUrl)
-        // pauseTimers()/resumeTimers() are global, so a WebView created after the activity resumed
-        // must clear a pause left behind by an earlier one.
-        if (paused) {
-            view.onPause()
-            view.pauseTimers()
-        } else {
-            view.resumeTimers()
-        }
+        // Timers are never touched here: pauseTimers() also stops parsing, so a WebView created
+        // while the first page is still loading must be left alone.
     }
 
     fun saveState(outState: Bundle) {
@@ -112,20 +105,24 @@ class WebController(
     }
 
     /**
-     * A paused WebView keeps running JavaScript timers, so the activity pauses it explicitly and
-     * resumes it again. The flag is kept so a WebView recreated while paused (renderer recovery)
-     * starts paused too.
+     * A paused WebView keeps running JavaScript timers, so a page that has finished loading is
+     * paused explicitly. pauseTimers() also stops parsing, so a page that is still loading (or has
+     * failed) is left alone: pausing it here is what stalled the first load in v1.1.4.
      */
     fun onActivityPause() {
-        paused = true
-        webView?.onPause()
-        webView?.pauseTimers()
+        if (AppStatus.web != WebStatus.Loaded) return
+        val view = webView ?: return
+        view.onPause()
+        view.pauseTimers()
+        timersPaused = true
     }
 
     fun onActivityResume() {
-        paused = false
         webView?.onResume()
-        webView?.resumeTimers()
+        if (timersPaused) {
+            webView?.resumeTimers()
+            timersPaused = false
+        }
     }
 
     /**
@@ -523,6 +520,13 @@ class WebController(
     private companion object {
         const val FILE_CHOOSER_REQUEST = 1001
         const val AUDIO_PERMISSION_REQUEST = 1002
+
+        /**
+         * pauseTimers()/resumeTimers() are process-wide, so the record of a pause is too: a WebView
+         * recreated while the activity is paused (rotation, renderer recovery) is resumed by the
+         * next onActivityResume().
+         */
+        private var timersPaused = false
 
         // Must return an object literal: a returned string is JSON-escaped by
         // evaluateJavascript and would not parse as JSON on the Kotlin side.
